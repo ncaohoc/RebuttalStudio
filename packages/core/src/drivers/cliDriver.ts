@@ -69,14 +69,15 @@ function buildCliInvocation(ctx: CliRunContext): { command: string; args: string
   }
 
   if (preset === "agy") {
-    const args = ["-p"];
+    // agy.exe (Go flag) requires -p <prompt>; spawned directly with shell: false so multiline/special chars are safe
+    const args = ["-p", ctx.delta.promptText];
     if (safeModel) args.push("--model", safeModel);
     if (ctx.agent.effort && /^(low|medium|high)$/.test(ctx.agent.effort)) {
       args.push("--effort", ctx.agent.effort);
     }
     if (ctx.cliSessionId) args.push("--resume", ctx.cliSessionId);
     if (ctx.agent.cliArgs?.length) args.push(...ctx.agent.cliArgs);
-    return { command: ctx.agent.cliCommand || "agy", args, useStdin: true };
+    return { command: ctx.agent.cliCommand || "agy", args, useStdin: false };
   }
 
   const cmd = ctx.agent.cliCommand || "echo";
