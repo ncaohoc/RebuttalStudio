@@ -1,6 +1,6 @@
 {
   "name": "hivemind-studio",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "HiveMindStudio — Multi-Agent Desktop Studio with Shared Context, Parallel Execution, Skills, MCP, CLI & Embedded Gemini Web",
   "workspaces": [
@@ -12,7 +12,8 @@
     "dev:server": "npm run dev -w @hivemind/server",
     "dev:web": "npm run dev -w @hivemind/web",
     "start:desktop": "npm run start -w @hivemind/desktop",
-    "test": "npm run build -w @hivemind/shared && npm run build -w @hivemind/core && npm run build -w @hivemind/server && npm test -w @hivemind/core && npm test -w @hivemind/server"
+    "test": "npm run build -w @hivemind/shared && npm run build -w @hivemind/core && npm run build -w @hivemind/server && npm test -w @hivemind/core && npm test -w @hivemind/server",
+    "package:win": "npm run build && npm run package:win -w @hivemind/desktop"
   },
   "engines": {
     "node": ">=22.0.0"

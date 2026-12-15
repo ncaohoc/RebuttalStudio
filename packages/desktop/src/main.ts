@@ -5,18 +5,26 @@ import { app, BrowserWindow, WebContentsView, clipboard, dialog, ipcMain, native
 import { startHiveServer } from "@hivemind/server";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const preloadPath = path.resolve(__dirname, "../src/preload.cjs");
-const webDistDir = path.resolve(__dirname, "../../web/dist");
+// The installed app keeps these next to the bundled main process (see scripts/package.mjs)
+const preloadPath = app.isPackaged
+  ? path.join(__dirname, "preload.cjs")
+  : path.resolve(__dirname, "../src/preload.cjs");
+const webDistDir = app.isPackaged
+  ? path.join(process.resourcesPath, "web")
+  : path.resolve(__dirname, "../../web/dist");
 
 let mainWindow: BrowserWindow | null = null;
 let geminiView: WebContentsView | null = null;
 let geminiAttached = false;
+let closeServer: (() => Promise<void>) | null = null;
 
 async function createStudioWindow() {
-  const { url } = await startHiveServer({
+  const server = await startHiveServer({
     port: Number(process.env.HIVEMIND_PORT ?? 4317),
     webDistDir,
   });
+  const { url } = server;
+  closeServer = () => server.app.close();
 
   mainWindow = new BrowserWindow({
     width: 1480,
@@ -33,6 +41,11 @@ async function createStudioWindow() {
   });
 
   mainWindow.setMenuBarVisibility(false);
+  // Links in agent replies open in the default browser, never inside the studio window
+  mainWindow.webContents.setWindowOpenHandler(({ url: targetUrl }) => {
+    if (/^https?:\/\//i.test(targetUrl)) void shell.openExternal(targetUrl);
+    return { action: "deny" };
+  });
 
   // Create persistent embedded Gemini Web view (keeps user's Google login)
   geminiView = new WebContentsView({
@@ -58,7 +71,10 @@ async function createStudioWindow() {
   void geminiView.webContents.loadURL("https://gemini.google.com");
 
   const startUrl = process.env.HIVEMIND_DEV_URL || url;
-  await mainWindow.loadURL(startUrl);
+  await mainWindow.loadURL(startUrl).catch((err) => {
+    // Reloading (Ctrl+R) while the first page is still opening aborts that load; the new one replaces it
+    if (err?.code !== "ERR_ABORTED") throw err;
+  });
 
   mainWindow.on("closed", () => {
     mainWindow = null;
@@ -185,6 +201,16 @@ if (!gotLock) {
     });
   });
 }
+
+// Stop running agents and terminals instead of leaving them behind
+app.on("will-quit", (event) => {
+  if (!closeServer) return;
+  event.preventDefault();
+  const close = closeServer;
+  closeServer = null;
+  const timeout = new Promise((resolve) => setTimeout(resolve, 3000));
+  void Promise.race([close().catch(() => {}), timeout]).then(() => app.exit());
+});
 
 app.on("window-all-closed", () => {
   if (process.platform !== "darwin") {

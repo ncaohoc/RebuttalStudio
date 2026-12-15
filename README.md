@@ -6,37 +6,48 @@
 
 **HiveMindStudio** is a local-first **Multi-Agent Studio** built on a **Blackboard Architecture (Single Source of Truth)** so multiple AI agents from different providers (**Claude Code, Codex CLI, Gemini CLI, Qwen Code CLI, Antigravity CLI, OpenAI, Anthropic, Ollama...**) share a unified conversation & workspace context **without routing chat history through MCP**.
 
-## Key Features (Phase 1 MVP)
+![Claude Code and Antigravity answering in one conversation, each in its own Git worktree](docs/group-chat.png)
 
-- **Shared Context without MCP**:
-  - **SQLite Canonical Event Store** (`node:sqlite`, zero native C++ build dependencies) + `.hivemind/thread.md` workspace projection.
-  - **Context Compiler** for API agents (Role Mapping `[Peer]: ...`, thinking/tool sanitization, frozen prompt prefix for KV cache stability).
-  - **Delta Injection** for CLI harnesses (`claude`, `codex`, `gemini`, `agy`, custom CLI) — tracks `lastSeenSeqId` per agent and injects only new events.
-- **Smart 3-Tier Parallel Execution**:
-  - **Tier 1 (Read-Parallel)**: Multiple agents read/analyze concurrently.
-  - **Tier 2 (File & Scope Lock)**: Run agents in parallel on the **same workspace** when tasks don't overlap (e.g. `@claude [src/api/**] ... @codex [src/ui/**] ...`).
-  - **Tier 3 (Git Worktree)**: Planned for Phase 3 when parallel agents modify overlapping files.
-- **Embedded Gemini Web Side-Panel (Zero API Cost)**:
-  - Electron `WebContentsView` mounts `https://gemini.google.com` directly inside the right panel with persistent Google login (`persist:gemini-web`).
-  - **1-click "Send Context → Gemini Web"** & **"Import Reply"** with `private` (0 token leak to Claude/Codex/Agy) or `shared` visibility.
-- **Usage & Remaining Quota Tracker**:
-  - Tracks API tokens, cache reads, cost USD, and provider rate-limit headers.
-  - Tracks CLI rolling-window token usage (e.g. 5h / 24h) with configurable Quota Ceilings showing `% left` directly in the top bar and Agent Roster.
-- **Skills (`SKILL.md`) Discovery**:
-  - Automatically discovers skills from `.hivemind/skills`, `~/.hivemind/skills`, `~/.claude/skills`, and `~/.gemini/config/skills`.
+## Key features
 
-## Architecture
+- **One group chat for all agents.** Mention `@claude`, `@agy` or `@codex` and they answer in the same conversation. Each agent shows whether it is thinking, working (and on what) or replying, with the elapsed time.
+- **Shared context without MCP.** A SQLite event store (`node:sqlite`) is the single source of truth. CLI agents receive only the messages they have not seen yet, and attachments are sent in full only once. API agents get the full role-mapped history.
+- **Parallel work without overwrites.** Give agents separate scopes (`@claude [src/api/**] ... @codex [src/ui/**] ...`). When two or more CLI agents may edit at the same time, each gets its own Git worktree; review and merge the results in the Git tab. The studio warns you when files outside an agent's scope change.
+- **Files and images in the chat.** Files an agent creates or edits appear under its message. Click one to view it without leaving the app.
+- **Built-in terminal.** Open a shell in the project folder next to the chat. It keeps running while the panel is hidden, and stops when you quit the app.
+- **Manager and roles.** Choose a Manager that delegates work, and set a role, model and effort for each agent, or let the Manager choose.
+- **Usage and quotas.** Tokens, cost and rolling 5-hour and weekly limits per agent.
+- **Gemini Web panel.** `gemini.google.com` inside the app with your own login. Send context to it and import replies as shared or private.
+- **Skills and MCP.** Finds `SKILL.md` files in `.hivemind/skills`, `~/.hivemind/skills`, `~/.claude/skills` and `~/.gemini/config/skills`, and offers shared MCP tools to API agents.
 
-```text
-packages/
-├── shared/   # CanonicalEvent, AgentConfig, UsageStats, WS types
-├── core/     # EventStore (node:sqlite), ContextCompiler, LockManager, UsageTracker, API & CLI Drivers
-├── server/   # Local Fastify HTTP + WebSocket daemon (127.0.0.1:4317)
-├── web/      # React + Vite Studio UI
-└── desktop/  # Electron Desktop App with embedded Gemini WebContentsView
+## What agents may change
+
+The button under the message box controls this. It returns to **Ask first** each time the app starts.
+
+| Mode | CLI agents | API agents |
+| --- | --- | --- |
+| **Ask first** (default) | Read-only: they describe changes instead of making them | Each write or command waits for your approval |
+| **Auto-approve** | May edit files in the project | Run without asking |
+
+Limits to know about:
+
+- In Auto-approve, Claude Code and Antigravity can edit files, but their own settings may still refuse shell commands. Run those in the built-in terminal.
+- Read-only is enforced for Claude Code, Antigravity and Codex. The Codex flags have not been tested against a real Codex CLI yet. Gemini CLI, Qwen Code and custom CLIs are only *asked* not to edit, and the studio warns you if files change anyway.
+
+## Install on Windows
+
+Build the installer, then run it:
+
+```bash
+npm install
+npm run package:win
 ```
 
-## Quick Start
+The result is `packages/desktop/release/HiveMindStudio-Setup-<version>.exe`. It installs for the current user, and the installed app needs neither Node.js nor a command line. The installer is not code-signed, so Windows SmartScreen may show a warning: choose **More info**, then **Run anyway**.
+
+The agents themselves (Claude Code, Antigravity, Codex...) must be installed and signed in separately. The studio detects the ones you have. Your conversations are stored in `~/.hivemind-studio`.
+
+## Run from source
 
 > Requires **Node.js >= 22** (uses built-in `node:sqlite`).
 
@@ -46,7 +57,9 @@ npm run build
 npm run start:desktop
 ```
 
-Or run web + server in browser mode:
+If Electron reports that it "failed to install correctly", run `node node_modules/electron/install.js`.
+
+Or run the server and the web UI in a browser:
 
 ```bash
 npm run build
@@ -61,8 +74,20 @@ Run the tests (builds shared, core and server first):
 npm test
 ```
 
+## Architecture
+
+```text
+packages/
+├── shared/   # CanonicalEvent, AgentConfig, UsageStats, WS types
+├── core/     # EventStore (node:sqlite), ContextCompiler, LockManager, UsageTracker, API & CLI Drivers
+├── server/   # Local Fastify HTTP + WebSocket daemon (127.0.0.1:4317)
+├── web/      # React + Vite Studio UI
+└── desktop/  # Electron Desktop App with embedded Gemini WebContentsView
+```
+
 ## Roadmap
 
 - [x] **Phase 1**: Monorepo, SQLite Event Store, Context Compiler + Delta Injection, Hybrid CLI + API Drivers, Parallel Scope Locks, Usage Tracker, Electron Desktop Shell with Embedded Gemini Web.
 - [x] **Phase 2**: Agent Doctor (auto-detect installed CLIs & API keys, lock unavailable checkboxes), Shared MCP Host (`stdio` JSON-RPC + `mcp.json`), Interactive Approval Gate (`ask`/`auto`), Local CLI Usage Log Scanner (`~/.claude/projects`, `~/.codex/sessions`).
 - [x] **Phase 3**: Parallel Git Worktrees + Diff/Merge UI, Context Compaction (`checkpoint_summary`), Electron Windows packaging config (`package:win`).
+- [x] **0.2**: Group chat with live agent status, file and image previews, built-in terminal, read-only mode for CLI agents, automatic worktrees, Windows installer.

@@ -6,3 +6,5 @@ dist/
 .hivemind/
 .env
 .env.local
+packages/desktop/bundle/
+packages/desktop/release/
