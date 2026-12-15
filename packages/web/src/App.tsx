@@ -1660,11 +1660,82 @@ export const App: React.FC = () => {
                   ref={textareaRef}
                   rows={1}
                   value={composerText}
-                  onChange={(e) => setComposerText(e.target.value)}
+                  onChange={(e) => {
+                    const el = e.target;
+                    const val = el.value;
+                    const pos = el.selectionStart ?? val.length;
+                    const lineStart = val.lastIndexOf("\n", pos - 1) + 1;
+                    const beforeCursorOnLine = val.slice(lineStart, pos);
+
+                    // Auto-convert leading "+ " or "- " into a clean bullet "• "
+                    const bulletMatch = beforeCursorOnLine.match(/^(\s*)[+-]\s$/);
+                    if (bulletMatch) {
+                      const indent = bulletMatch[1];
+                      const nextVal = `${val.slice(0, lineStart)}${indent}• ${val.slice(pos)}`;
+                      setComposerText(nextVal);
+                      const nextPos = lineStart + indent.length + 2;
+                      requestAnimationFrame(() => {
+                        textareaRef.current?.setSelectionRange(nextPos, nextPos);
+                      });
+                      return;
+                    }
+                    setComposerText(val);
+                  }}
                   onKeyDown={(e) => {
                     if (e.key === "Enter" && !e.shiftKey) {
                       e.preventDefault();
                       void handleSend();
+                      return;
+                    }
+                    if (e.key === "Enter" && e.shiftKey) {
+                      const el = e.currentTarget;
+                      const pos = el.selectionStart ?? composerText.length;
+                      const end = el.selectionEnd ?? pos;
+                      const lineStart = composerText.lastIndexOf("\n", pos - 1) + 1;
+                      const lineBeforeCursor = composerText.slice(lineStart, pos);
+
+                      // Continue bullet ("• ", "- ", "* ") or numbered list ("1. ")
+                      const bulletLine = lineBeforeCursor.match(/^(\s*)(•|-|\*)\s(.*)$/);
+                      const numLine = lineBeforeCursor.match(/^(\s*)(\d+)\.\s(.*)$/);
+
+                      if (bulletLine) {
+                        e.preventDefault();
+                        const [, indent, marker, rest] = bulletLine;
+                        if (rest.trim() === "") {
+                          // Empty bullet line -> exit list cleanly
+                          const nextVal = `${composerText.slice(0, lineStart)}${composerText.slice(end)}`;
+                          setComposerText(nextVal);
+                          requestAnimationFrame(() => {
+                            textareaRef.current?.setSelectionRange(lineStart, lineStart);
+                          });
+                        } else {
+                          const insert = `\n${indent}${marker} `;
+                          const nextVal = `${composerText.slice(0, pos)}${insert}${composerText.slice(end)}`;
+                          setComposerText(nextVal);
+                          const nextPos = pos + insert.length;
+                          requestAnimationFrame(() => {
+                            textareaRef.current?.setSelectionRange(nextPos, nextPos);
+                          });
+                        }
+                      } else if (numLine) {
+                        e.preventDefault();
+                        const [, indent, numStr, rest] = numLine;
+                        if (rest.trim() === "") {
+                          const nextVal = `${composerText.slice(0, lineStart)}${composerText.slice(end)}`;
+                          setComposerText(nextVal);
+                          requestAnimationFrame(() => {
+                            textareaRef.current?.setSelectionRange(lineStart, lineStart);
+                          });
+                        } else {
+                          const insert = `\n${indent}${Number(numStr) + 1}. `;
+                          const nextVal = `${composerText.slice(0, pos)}${insert}${composerText.slice(end)}`;
+                          setComposerText(nextVal);
+                          const nextPos = pos + insert.length;
+                          requestAnimationFrame(() => {
+                            textareaRef.current?.setSelectionRange(nextPos, nextPos);
+                          });
+                        }
+                      }
                     }
                   }}
                   placeholder="Ask an available agent, or run parallel scopes: @claude [src/api/**] task A @codex [src/ui/**] task B"
