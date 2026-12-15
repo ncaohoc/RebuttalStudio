@@ -29,6 +29,8 @@ import type {
   ApprovalPolicy,
   ApprovalRequest,
   CanonicalEvent,
+  DispatchTransport,
+  DriverKind,
   EventVisibility,
   FileLockInfo,
   McpServerStatus,
@@ -70,6 +72,7 @@ export const App: React.FC = () => {
   const [composerText, setComposerText] = useState("");
   const [visibility, setVisibility] = useState<EventVisibility>("shared");
   const [useWorktrees, setUseWorktrees] = useState(false);
+  const [transport, setTransport] = useState<DispatchTransport>("auto");
   const [rightTab, setRightTab] = useState<RightTab>("gemini");
   const [showRightPanel, setShowRightPanel] = useState(true);
   const [editingAgent, setEditingAgent] = useState<AgentConfig | "new" | null>(null);
@@ -275,7 +278,24 @@ export const App: React.FC = () => {
     }
     const text = composerText.trim();
     setComposerText("");
-    await api.sendMessage({ sessionId: activeSessionId, content: text, visibility, useWorktrees });
+    await api.sendMessage({ sessionId: activeSessionId, content: text, visibility, useWorktrees, transport });
+  };
+
+  const handleSwitchAgentDriver = async (agent: AgentConfig, nextDriver: DriverKind) => {
+    if (agent.driver === nextDriver) return;
+    const res = await api.upsertAgent({
+      ...agent,
+      driver: nextDriver,
+      mcpServerName: agent.mcpServerName || agent.handle,
+      cliCommand: agent.cliCommand || agent.cliPreset || agent.handle,
+    });
+    setAgents((prev) => prev.map((a) => (a.id === res.agent.id ? res.agent : a)));
+    setAvailabilityMap((prev) => ({ ...prev, [res.agent.id]: res.availability }));
+    notify(
+      `${res.agent.name} switched to ${nextDriver.toUpperCase()} (${
+        res.availability.available ? "Ready" : res.availability.reason
+      })`
+    );
   };
 
   const handleRescanAgents = async () => {
@@ -547,9 +567,26 @@ export const App: React.FC = () => {
                       <strong style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                         {agent.name}
                       </strong>
-                      <span className={`badge ${agent.driver === "cli" ? "badge-cli" : "badge-api"}`}>
-                        {agent.driver}
-                      </span>
+                      {agent.driver === "api" ? (
+                        <span className="badge badge-api">api</span>
+                      ) : (
+                        <div className="driver-toggle" title="Toggle calling this agent via CLI or MCP">
+                          <button
+                            type="button"
+                            className={agent.driver === "cli" ? "active-cli" : ""}
+                            onClick={() => void handleSwitchAgentDriver(agent, "cli")}
+                          >
+                            CLI
+                          </button>
+                          <button
+                            type="button"
+                            className={agent.driver === "mcp" ? "active-mcp" : ""}
+                            onClick={() => void handleSwitchAgentDriver(agent, "mcp")}
+                          >
+                            MCP
+                          </button>
+                        </div>
+                      )}
                     </div>
                     <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
                       <input
@@ -588,7 +625,9 @@ export const App: React.FC = () => {
                     <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                       {!isAvailable
                         ? agent.driver === "cli"
-                          ? "Not installed"
+                          ? "CLI not installed"
+                          : agent.driver === "mcp"
+                          ? "MCP disconnected"
                           : "No API key"
                         : st?.status === "working"
                         ? "Working..."
@@ -780,6 +819,32 @@ export const App: React.FC = () => {
               </div>
 
               <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                <div className="driver-toggle" style={{ height: 24, alignItems: "center" }} title="Quick dispatch override: Per-Agent (Auto), CLI, or MCP">
+                  <button
+                    type="button"
+                    className={transport === "auto" ? "active-cli" : ""}
+                    style={{ fontSize: 10, padding: "4px 7px" }}
+                    onClick={() => setTransport("auto")}
+                  >
+                    Auto
+                  </button>
+                  <button
+                    type="button"
+                    className={transport === "cli" ? "active-cli" : ""}
+                    style={{ fontSize: 10, padding: "4px 7px" }}
+                    onClick={() => setTransport("cli")}
+                  >
+                    CLI
+                  </button>
+                  <button
+                    type="button"
+                    className={transport === "mcp" ? "active-mcp" : ""}
+                    style={{ fontSize: 10, padding: "4px 7px" }}
+                    onClick={() => setTransport("mcp")}
+                  >
+                    MCP
+                  </button>
+                </div>
                 <button
                   className={`btn btn-sm ${approvalPolicy === "ask" ? "btn-cyan" : ""}`}
                   onClick={async () => {

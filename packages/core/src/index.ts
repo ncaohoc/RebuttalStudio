@@ -12,4 +12,5 @@ export * from "./drivers/types.js";
 export * from "./drivers/agentDoctor.js";
 export * from "./drivers/apiDriver.js";
 export * from "./drivers/cliDriver.js";
+export * from "./drivers/mcpDriver.js";
 export * from "./orchestrator.js";

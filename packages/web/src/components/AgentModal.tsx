@@ -19,6 +19,9 @@ export const AgentModal: React.FC<Props> = ({ initial, onClose, onSave }) => {
   const [apiKeyEnv, setApiKeyEnv] = useState(initial?.apiKeyEnv ?? "");
   const [cliPreset, setCliPreset] = useState<CliPreset>(initial?.cliPreset ?? "claude");
   const [cliCommand, setCliCommand] = useState(initial?.cliCommand ?? "claude");
+  const [mcpServerName, setMcpServerName] = useState(initial?.mcpServerName ?? initial?.handle ?? "");
+  const [mcpToolName, setMcpToolName] = useState(initial?.mcpToolName ?? "");
+  const [mcpPromptArg, setMcpPromptArg] = useState(initial?.mcpPromptArg ?? "prompt");
   const [quotaWindowHours, setQuotaWindowHours] = useState(String(initial?.quotaWindowHours ?? 5));
   const [quotaCeilingTokens, setQuotaCeilingTokens] = useState(
     initial?.quotaCeilingTokens ? String(initial.quotaCeilingTokens) : ""
@@ -43,8 +46,11 @@ export const AgentModal: React.FC<Props> = ({ initial, onClose, onSave }) => {
       baseUrl: driver === "api" && baseUrl.trim() ? baseUrl.trim() : undefined,
       apiKey: driver === "api" && apiKey.trim() ? apiKey.trim() : undefined,
       apiKeyEnv: driver === "api" && apiKeyEnv.trim() ? apiKeyEnv.trim() : undefined,
-      cliPreset: driver === "cli" ? cliPreset : undefined,
-      cliCommand: driver === "cli" ? cliCommand.trim() : undefined,
+      cliPreset: driver === "cli" ? cliPreset : initial?.cliPreset,
+      cliCommand: driver === "cli" ? cliCommand.trim() : initial?.cliCommand,
+      mcpServerName: mcpServerName.trim() || undefined,
+      mcpToolName: mcpToolName.trim() || undefined,
+      mcpPromptArg: mcpPromptArg.trim() || undefined,
       quotaWindowHours: Number(quotaWindowHours) || 5,
       quotaCeilingTokens: quotaCeilingTokens ? Number(quotaCeilingTokens) : undefined,
       quotaCeilingUsd: quotaCeilingUsd ? Number(quotaCeilingUsd) : undefined,
@@ -78,7 +84,8 @@ export const AgentModal: React.FC<Props> = ({ initial, onClose, onSave }) => {
           <div className="field">
             <label>Driver Mode</label>
             <select value={driver} onChange={(e) => setDriver(e.target.value as DriverKind)}>
-              <option value="cli">CLI Harness (Claude / Codex / Gemini / Agy)</option>
+              <option value="cli">CLI Harness (Claude / Codex / Gemini / Qwen / Agy)</option>
+              <option value="mcp">MCP Agent (Call via Connected MCP Server)</option>
               <option value="api">Direct LLM API (OpenAI / Anthropic / Gemini)</option>
             </select>
           </div>
@@ -111,6 +118,33 @@ export const AgentModal: React.FC<Props> = ({ initial, onClose, onSave }) => {
             <div className="field">
               <label>Executable Command</label>
               <input value={cliCommand} onChange={(e) => setCliCommand(e.target.value)} />
+            </div>
+          </div>
+        ) : driver === "mcp" ? (
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 8 }}>
+            <div className="field">
+              <label>MCP Server Name</label>
+              <input
+                value={mcpServerName}
+                onChange={(e) => setMcpServerName(e.target.value)}
+                placeholder={handle}
+              />
+            </div>
+            <div className="field">
+              <label>MCP Tool (optional)</label>
+              <input
+                value={mcpToolName}
+                onChange={(e) => setMcpToolName(e.target.value)}
+                placeholder="auto-detect"
+              />
+            </div>
+            <div className="field">
+              <label>Prompt Arg Name</label>
+              <input
+                value={mcpPromptArg}
+                onChange={(e) => setMcpPromptArg(e.target.value)}
+                placeholder="prompt"
+              />
             </div>
           </div>
         ) : (

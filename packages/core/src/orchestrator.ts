@@ -8,6 +8,7 @@ import type {
   ApprovalPolicy,
   ApprovalRequest,
   CanonicalEvent,
+  DispatchTransport,
   EventVisibility,
   FileLockInfo,
   ImportExternalReplyRequest,
@@ -31,6 +32,7 @@ import {
 import { checkAgentAvailability, checkAllAgentsAvailability } from "./drivers/agentDoctor.js";
 import { runApiAgent } from "./drivers/apiDriver.js";
 import { runCliAgent } from "./drivers/cliDriver.js";
+import { runMcpAgent } from "./drivers/mcpDriver.js";
 import { EventStore } from "./store/eventStore.js";
 import { UsageTracker } from "./usage/usageTracker.js";
 import { LockManager } from "./workspace/lockManager.js";
@@ -157,8 +159,8 @@ export class HiveOrchestrator extends EventEmitter {
   }
 
   async init(): Promise<void> {
-    await this.refreshAvailability(true);
     await this.mcpHost.syncAndConnect();
+    await this.refreshAvailability(true);
   }
 
   private broadcast(msg: ServerWsMessage): void {
@@ -168,7 +170,7 @@ export class HiveOrchestrator extends EventEmitter {
   // --- Availability Doctor (only installed/configured agents can be enabled) ---
   async refreshAvailability(autoEnableDetected = false): Promise<AgentAvailability[]> {
     const agents = this.store.listAgents();
-    const results = await checkAllAgentsAvailability(agents);
+    const results = await checkAllAgentsAvailability(agents, this.mcpHost.listStatuses());
     for (const r of results) {
       this.availabilityMap.set(r.agentId, r);
       const agent = agents.find((a) => a.id === r.agentId);
@@ -213,7 +215,7 @@ export class HiveOrchestrator extends EventEmitter {
   }
 
   async upsertAgent(agent: AgentConfig): Promise<{ agent: AgentConfig; availability: AgentAvailability }> {
-    const availability = await checkAgentAvailability(agent);
+    const availability = await checkAgentAvailability(agent, this.mcpHost.listStatuses());
     this.availabilityMap.set(agent.id, availability);
     // Enforce: unavailable agents cannot be ticked/enabled
     const sanitized: AgentConfig = {
@@ -489,6 +491,7 @@ export class HiveOrchestrator extends EventEmitter {
 
     const snapshotSeqId = userEvent.seqId;
     const useWorktrees = Boolean(req.useWorktrees) && targets.length > 1;
+    const transport: DispatchTransport = req.transport ?? "auto";
 
     void Promise.allSettled(
       targets.map(({ agent, scopes }) =>
@@ -500,6 +503,7 @@ export class HiveOrchestrator extends EventEmitter {
           visibility,
           scopes,
           useWorktree: useWorktrees,
+          transport,
         })
       )
     );
@@ -518,8 +522,9 @@ export class HiveOrchestrator extends EventEmitter {
     visibility: EventVisibility;
     scopes?: string[];
     useWorktree?: boolean;
+    transport?: DispatchTransport;
   }): Promise<void> {
-    const { session, agent, snapshotSeqId, taskPrompt, visibility, scopes, useWorktree } = params;
+    const { session, agent, snapshotSeqId, taskPrompt, visibility, scopes, useWorktree, transport } = params;
     const runId = crypto.randomUUID();
     const acquiredLockIds: string[] = [];
 
@@ -604,8 +609,15 @@ export class HiveOrchestrator extends EventEmitter {
         },
       };
 
+      const effectiveDriver =
+        transport === "mcp"
+          ? "mcp"
+          : transport === "cli" && agent.driver !== "api"
+          ? "cli"
+          : agent.driver;
+
       const result =
-        agent.driver === "api"
+        effectiveDriver === "api"
           ? await runApiAgent({
               sessionId: session.id,
               agent,
@@ -625,6 +637,25 @@ export class HiveOrchestrator extends EventEmitter {
               scopes: worktreeBranch ? undefined : scopes,
               callbacks,
             })
+          : effectiveDriver === "mcp"
+          ? await (() => {
+              const cursor = this.store.getAgentCursor(session.id, agent.id);
+              const delta = compileDeltaForCliAgent({
+                agent,
+                events,
+                lastSeenSeqId: cursor.lastSeenSeqId,
+                snapshotSeqId,
+                taskPrompt,
+                scopes: worktreeBranch ? undefined : scopes,
+              });
+              return runMcpAgent({
+                agent,
+                delta,
+                workspacePath: executionPath,
+                mcpHost: this.mcpHost,
+                callbacks,
+              });
+            })()
           : await (() => {
               const cursor = this.store.getAgentCursor(session.id, agent.id);
               const delta = compileDeltaForCliAgent({

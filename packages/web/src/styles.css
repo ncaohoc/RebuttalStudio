@@ -202,6 +202,37 @@ html, body, #root {
   color: #c084fc;
 }
 
+.driver-toggle {
+  display: inline-flex;
+  background: var(--bg-0);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.driver-toggle button {
+  background: transparent;
+  border: none;
+  color: var(--text-2);
+  font-size: 9px;
+  font-weight: 700;
+  padding: 2px 5px;
+  cursor: pointer;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.driver-toggle button.active-cli {
+  background: rgba(245, 158, 11, 0.24);
+  color: #fbbf24;
+}
+
+.driver-toggle button.active-mcp {
+  background: rgba(56, 189, 248, 0.24);
+  color: #7dd3fc;
+}
+
 .badge-private {
   background: rgba(56, 189, 248, 0.16);
   color: #7dd3fc;

@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import type { AgentAvailability, AgentConfig } from "@hivemind/shared";
+import type { AgentAvailability, AgentConfig, McpServerStatus } from "@hivemind/shared";
 
 const execFileAsync = promisify(execFile);
 
@@ -33,8 +33,31 @@ function isLocalBaseUrl(baseUrl?: string): boolean {
   return /^https?:\/\/(localhost|127\.0\.0\.1|0\.0\.0\.0)(:\d+)?/i.test(baseUrl.trim());
 }
 
-export async function checkAgentAvailability(agent: AgentConfig): Promise<AgentAvailability> {
+export async function checkAgentAvailability(
+  agent: AgentConfig,
+  mcpServers: McpServerStatus[] = []
+): Promise<AgentAvailability> {
   const checkedAt = new Date().toISOString();
+
+  if (agent.driver === "mcp") {
+    const targetName = (agent.mcpServerName || agent.handle).toLowerCase();
+    const server = mcpServers.find((s) => s.name.toLowerCase() === targetName);
+    if (server?.connected) {
+      return {
+        agentId: agent.id,
+        available: true,
+        reason: `MCP server "${server.name}" connected (${server.toolCount} tools)`,
+        checkedAt,
+      };
+    }
+    return {
+      agentId: agent.id,
+      available: false,
+      reason: `MCP server "${agent.mcpServerName || agent.handle}" not connected`,
+      installHint: `Connect MCP server "${agent.mcpServerName || agent.handle}" in the MCP tab`,
+      checkedAt,
+    };
+  }
 
   if (agent.driver === "cli") {
     const command = agent.cliCommand || agent.cliPreset || "";
@@ -106,7 +129,8 @@ export async function checkAgentAvailability(agent: AgentConfig): Promise<AgentA
 }
 
 export async function checkAllAgentsAvailability(
-  agents: AgentConfig[]
+  agents: AgentConfig[],
+  mcpServers: McpServerStatus[] = []
 ): Promise<AgentAvailability[]> {
-  return Promise.all(agents.map((a) => checkAgentAvailability(a)));
+  return Promise.all(agents.map((a) => checkAgentAvailability(a, mcpServers)));
 }

@@ -31,7 +31,8 @@ export interface CanonicalEvent {
   };
 }
 
-export type DriverKind = "api" | "cli";
+export type DriverKind = "api" | "cli" | "mcp";
+export type DispatchTransport = "auto" | "cli" | "mcp";
 export type ApiProvider = "openai" | "anthropic" | "gemini" | "openai-compatible";
 export type CliPreset = "claude" | "codex" | "gemini" | "qwen" | "agy" | "custom";
 export type ApprovalPolicy = "auto" | "ask";
@@ -53,6 +54,10 @@ export interface AgentConfig {
   cliPreset?: CliPreset;
   cliCommand?: string;
   cliArgs?: string[];
+  // MCP Agent fields (when calling agent via MCP)
+  mcpServerName?: string;
+  mcpToolName?: string;
+  mcpPromptArg?: string; // default "prompt"
   // Shared
   systemPrompt?: string;
   quotaCeilingTokens?: number;
@@ -189,6 +194,7 @@ export interface SendMessageRequest {
   targetAgentIds?: string[];
   scopesByAgent?: Record<string, string[]>;
   useWorktrees?: boolean;
+  transport?: DispatchTransport;
 }
 
 export interface ImportExternalReplyRequest {
