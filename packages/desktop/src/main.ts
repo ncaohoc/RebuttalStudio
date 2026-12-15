@@ -1,0 +1,114 @@
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { app, BrowserWindow, WebContentsView, clipboard, dialog, ipcMain, shell } from "electron";
+import { startHiveServer } from "@hivemind/server";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const preloadPath = path.resolve(__dirname, "../src/preload.cjs");
+const webDistDir = path.resolve(__dirname, "../../web/dist");
+
+let mainWindow: BrowserWindow | null = null;
+let geminiView: WebContentsView | null = null;
+let geminiAttached = false;
+
+async function createStudioWindow() {
+  const { url } = await startHiveServer({
+    port: Number(process.env.HIVEMIND_PORT ?? 4317),
+    webDistDir,
+  });
+
+  mainWindow = new BrowserWindow({
+    width: 1480,
+    height: 920,
+    minWidth: 1024,
+    minHeight: 680,
+    title: "HiveMindStudio",
+    backgroundColor: "#090d16",
+    webPreferences: {
+      preload: preloadPath,
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  });
+
+  mainWindow.setMenuBarVisibility(false);
+
+  // Create persistent embedded Gemini Web view (keeps user's Google login)
+  geminiView = new WebContentsView({
+    webPreferences: {
+      partition: "persist:gemini-web",
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  });
+
+  geminiView.webContents.setWindowOpenHandler(({ url: targetUrl }) => {
+    // Allow Google Auth popups inside Electron, open other external links in default browser
+    if (
+      targetUrl.startsWith("https://accounts.google.com") ||
+      targetUrl.startsWith("https://gemini.google.com")
+    ) {
+      return { action: "allow" };
+    }
+    void shell.openExternal(targetUrl);
+    return { action: "deny" };
+  });
+
+  void geminiView.webContents.loadURL("https://gemini.google.com");
+
+  const startUrl = process.env.HIVEMIND_DEV_URL || url;
+  await mainWindow.loadURL(startUrl);
+
+  mainWindow.on("closed", () => {
+    mainWindow = null;
+    geminiView = null;
+    geminiAttached = false;
+  });
+}
+
+ipcMain.handle("hivemind:pick-folder", async () => {
+  if (!mainWindow) return null;
+  const res = await dialog.showOpenDialog(mainWindow, {
+    properties: ["openDirectory"],
+    title: "Select Workspace Directory",
+  });
+  return res.canceled ? null : res.filePaths[0] ?? null;
+});
+
+ipcMain.on(
+  "hivemind:set-gemini-bounds",
+  (_event, bounds: { x: number; y: number; width: number; height: number } | null) => {
+    if (!mainWindow || !geminiView) return;
+    if (!bounds || bounds.width <= 0 || bounds.height <= 0) {
+      if (geminiAttached) {
+        mainWindow.contentView.removeChildView(geminiView);
+        geminiAttached = false;
+      }
+      return;
+    }
+    if (!geminiAttached) {
+      mainWindow.contentView.addChildView(geminiView);
+      geminiAttached = true;
+    }
+    geminiView.setBounds(bounds);
+  }
+);
+
+ipcMain.on("hivemind:reload-gemini", () => {
+  geminiView?.webContents.reload();
+});
+
+ipcMain.handle("hivemind:paste-to-gemini", async (_event, text: string) => {
+  clipboard.writeText(text);
+  geminiView?.webContents.focus();
+});
+
+app.whenReady().then(() => {
+  void createStudioWindow();
+});
+
+app.on("window-all-closed", () => {
+  if (process.platform !== "darwin") {
+    app.quit();
+  }
+});

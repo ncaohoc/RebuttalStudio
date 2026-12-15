@@ -1,0 +1,431 @@
+import { DatabaseSync } from "node:sqlite";
+import fs from "node:fs";
+import path from "node:path";
+import crypto from "node:crypto";
+import type {
+  AgentConfig,
+  CanonicalEvent,
+  EventType,
+  EventVisibility,
+  SessionInfo,
+  UsageSample,
+} from "@hivemind/shared";
+
+export interface UsageRow {
+  id: number;
+  sessionId: string;
+  agentId: string;
+  timestamp: string;
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+  costUsd: number;
+  rateLimitRemainingTokens: number | null;
+  rateLimitRemainingRequests: number | null;
+  rateLimitResetAt: string | null;
+}
+
+export class EventStore {
+  private db: DatabaseSync;
+
+  constructor(dbPath: string) {
+    fs.mkdirSync(path.dirname(dbPath), { recursive: true });
+    this.db = new DatabaseSync(dbPath);
+    this.db.exec("PRAGMA journal_mode = WAL;");
+    this.db.exec("PRAGMA foreign_keys = ON;");
+    this.initSchema();
+  }
+
+  private initSchema(): void {
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS sessions (
+        id TEXT PRIMARY KEY,
+        title TEXT NOT NULL,
+        workspace_path TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS events (
+        seq_id INTEGER PRIMARY KEY AUTOINCREMENT,
+        session_id TEXT NOT NULL,
+        timestamp TEXT NOT NULL,
+        actor_id TEXT NOT NULL,
+        actor_name TEXT NOT NULL,
+        type TEXT NOT NULL,
+        content TEXT NOT NULL,
+        visibility TEXT NOT NULL DEFAULT 'shared',
+        target_agent_id TEXT,
+        metadata_json TEXT,
+        FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_events_session_seq
+        ON events(session_id, seq_id);
+
+      CREATE TABLE IF NOT EXISTS agent_cursors (
+        session_id TEXT NOT NULL,
+        agent_id TEXT NOT NULL,
+        last_seen_seq_id INTEGER NOT NULL DEFAULT 0,
+        cli_session_id TEXT,
+        PRIMARY KEY (session_id, agent_id)
+      );
+
+      CREATE TABLE IF NOT EXISTS agents (
+        id TEXT PRIMARY KEY,
+        config_json TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS usage_records (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        session_id TEXT NOT NULL,
+        agent_id TEXT NOT NULL,
+        timestamp TEXT NOT NULL,
+        input_tokens INTEGER NOT NULL DEFAULT 0,
+        output_tokens INTEGER NOT NULL DEFAULT 0,
+        cache_read_tokens INTEGER NOT NULL DEFAULT 0,
+        cache_write_tokens INTEGER NOT NULL DEFAULT 0,
+        cost_usd REAL NOT NULL DEFAULT 0,
+        rate_limit_remaining_tokens INTEGER,
+        rate_limit_remaining_requests INTEGER,
+        rate_limit_reset_at TEXT
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_usage_agent_time
+        ON usage_records(agent_id, timestamp);
+    `);
+  }
+
+  // --- Sessions ---
+  createSession(title: string, workspacePath: string): SessionInfo {
+    const id = crypto.randomUUID();
+    const now = new Date().toISOString();
+    this.db
+      .prepare(
+        `INSERT INTO sessions (id, title, workspace_path, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?)`
+      )
+      .run(id, title, workspacePath, now, now);
+    return { id, title, workspacePath, createdAt: now, updatedAt: now };
+  }
+
+  listSessions(): SessionInfo[] {
+    const rows = this.db
+      .prepare(
+        `SELECT id, title, workspace_path, created_at, updated_at
+         FROM sessions ORDER BY updated_at DESC`
+      )
+      .all() as Array<{
+      id: string;
+      title: string;
+      workspace_path: string;
+      created_at: string;
+      updated_at: string;
+    }>;
+    return rows.map((r) => ({
+      id: r.id,
+      title: r.title,
+      workspacePath: r.workspace_path,
+      createdAt: r.created_at,
+      updatedAt: r.updated_at,
+    }));
+  }
+
+  getSession(sessionId: string): SessionInfo | null {
+    const r = this.db
+      .prepare(
+        `SELECT id, title, workspace_path, created_at, updated_at
+         FROM sessions WHERE id = ?`
+      )
+      .get(sessionId) as
+      | {
+          id: string;
+          title: string;
+          workspace_path: string;
+          created_at: string;
+          updated_at: string;
+        }
+      | undefined;
+    if (!r) return null;
+    return {
+      id: r.id,
+      title: r.title,
+      workspacePath: r.workspace_path,
+      createdAt: r.created_at,
+      updatedAt: r.updated_at,
+    };
+  }
+
+  updateSessionWorkspace(sessionId: string, workspacePath: string): void {
+    const now = new Date().toISOString();
+    this.db
+      .prepare(`UPDATE sessions SET workspace_path = ?, updated_at = ? WHERE id = ?`)
+      .run(workspacePath, now, sessionId);
+  }
+
+  // --- Events ---
+  appendEvent(input: {
+    sessionId: string;
+    actorId: string;
+    actorName: string;
+    type: EventType;
+    content: string;
+    visibility?: EventVisibility;
+    targetAgentId?: string;
+    metadata?: CanonicalEvent["metadata"];
+  }): CanonicalEvent {
+    const now = new Date().toISOString();
+    const visibility: EventVisibility = input.visibility ?? "shared";
+    const metadataJson = input.metadata ? JSON.stringify(input.metadata) : null;
+
+    const result = this.db
+      .prepare(
+        `INSERT INTO events
+         (session_id, timestamp, actor_id, actor_name, type, content, visibility, target_agent_id, metadata_json)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        input.sessionId,
+        now,
+        input.actorId,
+        input.actorName,
+        input.type,
+        input.content,
+        visibility,
+        input.targetAgentId ?? null,
+        metadataJson
+      );
+
+    this.db
+      .prepare(`UPDATE sessions SET updated_at = ? WHERE id = ?`)
+      .run(now, input.sessionId);
+
+    const event: CanonicalEvent = {
+      seqId: Number(result.lastInsertRowid),
+      sessionId: input.sessionId,
+      timestamp: now,
+      actorId: input.actorId,
+      actorName: input.actorName,
+      type: input.type,
+      content: input.content,
+      visibility,
+      targetAgentId: input.targetAgentId,
+      metadata: input.metadata,
+    };
+
+    this.projectToWorkspaceFile(input.sessionId);
+    return event;
+  }
+
+  listEvents(sessionId: string, afterSeqId = 0): CanonicalEvent[] {
+    const rows = this.db
+      .prepare(
+        `SELECT seq_id, session_id, timestamp, actor_id, actor_name, type, content, visibility, target_agent_id, metadata_json
+         FROM events
+         WHERE session_id = ? AND seq_id > ?
+         ORDER BY seq_id ASC`
+      )
+      .all(sessionId, afterSeqId) as Array<{
+      seq_id: number;
+      session_id: string;
+      timestamp: string;
+      actor_id: string;
+      actor_name: string;
+      type: EventType;
+      content: string;
+      visibility: EventVisibility;
+      target_agent_id: string | null;
+      metadata_json: string | null;
+    }>;
+
+    return rows.map((r) => ({
+      seqId: r.seq_id,
+      sessionId: r.session_id,
+      timestamp: r.timestamp,
+      actorId: r.actor_id,
+      actorName: r.actor_name,
+      type: r.type,
+      content: r.content,
+      visibility: r.visibility,
+      targetAgentId: r.target_agent_id ?? undefined,
+      metadata: r.metadata_json ? JSON.parse(r.metadata_json) : undefined,
+    }));
+  }
+
+  getLatestSeqId(sessionId: string): number {
+    const row = this.db
+      .prepare(`SELECT MAX(seq_id) as max_seq FROM events WHERE session_id = ?`)
+      .get(sessionId) as { max_seq: number | null } | undefined;
+    return row?.max_seq ?? 0;
+  }
+
+  setEventVisibility(seqId: number, visibility: EventVisibility): CanonicalEvent | null {
+    this.db
+      .prepare(`UPDATE events SET visibility = ? WHERE seq_id = ?`)
+      .run(visibility, seqId);
+    const r = this.db
+      .prepare(
+        `SELECT seq_id, session_id, timestamp, actor_id, actor_name, type, content, visibility, target_agent_id, metadata_json
+         FROM events WHERE seq_id = ?`
+      )
+      .get(seqId) as
+      | {
+          seq_id: number;
+          session_id: string;
+          timestamp: string;
+          actor_id: string;
+          actor_name: string;
+          type: EventType;
+          content: string;
+          visibility: EventVisibility;
+          target_agent_id: string | null;
+          metadata_json: string | null;
+        }
+      | undefined;
+    if (!r) return null;
+    this.projectToWorkspaceFile(r.session_id);
+    return {
+      seqId: r.seq_id,
+      sessionId: r.session_id,
+      timestamp: r.timestamp,
+      actorId: r.actor_id,
+      actorName: r.actor_name,
+      type: r.type,
+      content: r.content,
+      visibility: r.visibility,
+      targetAgentId: r.target_agent_id ?? undefined,
+      metadata: r.metadata_json ? JSON.parse(r.metadata_json) : undefined,
+    };
+  }
+
+  // --- Agent Cursors (for CLI Delta Injection) ---
+  getAgentCursor(sessionId: string, agentId: string): { lastSeenSeqId: number; cliSessionId?: string } {
+    const r = this.db
+      .prepare(
+        `SELECT last_seen_seq_id, cli_session_id FROM agent_cursors
+         WHERE session_id = ? AND agent_id = ?`
+      )
+      .get(sessionId, agentId) as
+      | { last_seen_seq_id: number; cli_session_id: string | null }
+      | undefined;
+    return {
+      lastSeenSeqId: r?.last_seen_seq_id ?? 0,
+      cliSessionId: r?.cli_session_id ?? undefined,
+    };
+  }
+
+  updateAgentCursor(sessionId: string, agentId: string, lastSeenSeqId: number, cliSessionId?: string): void {
+    this.db
+      .prepare(
+        `INSERT INTO agent_cursors (session_id, agent_id, last_seen_seq_id, cli_session_id)
+         VALUES (?, ?, ?, ?)
+         ON CONFLICT(session_id, agent_id) DO UPDATE SET
+           last_seen_seq_id = excluded.last_seen_seq_id,
+           cli_session_id = COALESCE(excluded.cli_session_id, agent_cursors.cli_session_id)`
+      )
+      .run(sessionId, agentId, lastSeenSeqId, cliSessionId ?? null);
+  }
+
+  // --- Agents ---
+  listAgents(): AgentConfig[] {
+    const rows = this.db
+      .prepare(`SELECT config_json FROM agents ORDER BY id ASC`)
+      .all() as Array<{ config_json: string }>;
+    return rows.map((r) => JSON.parse(r.config_json) as AgentConfig);
+  }
+
+  upsertAgent(agent: AgentConfig): void {
+    this.db
+      .prepare(
+        `INSERT INTO agents (id, config_json) VALUES (?, ?)
+         ON CONFLICT(id) DO UPDATE SET config_json = excluded.config_json`
+      )
+      .run(agent.id, JSON.stringify(agent));
+  }
+
+  deleteAgent(agentId: string): void {
+    this.db.prepare(`DELETE FROM agents WHERE id = ?`).run(agentId);
+  }
+
+  // --- Usage ---
+  recordUsage(sessionId: string, agentId: string, sample: UsageSample): void {
+    const now = new Date().toISOString();
+    this.db
+      .prepare(
+        `INSERT INTO usage_records
+         (session_id, agent_id, timestamp, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_usd, rate_limit_remaining_tokens, rate_limit_remaining_requests, rate_limit_reset_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        sessionId,
+        agentId,
+        now,
+        sample.inputTokens ?? 0,
+        sample.outputTokens ?? 0,
+        sample.cacheReadTokens ?? 0,
+        sample.cacheWriteTokens ?? 0,
+        sample.costUsd ?? 0,
+        sample.rateLimitRemainingTokens ?? null,
+        sample.rateLimitRemainingRequests ?? null,
+        sample.rateLimitResetAt ?? null
+      );
+  }
+
+  listUsageRows(agentId: string, sinceIso?: string): UsageRow[] {
+    const rows = sinceIso
+      ? (this.db
+          .prepare(
+            `SELECT * FROM usage_records WHERE agent_id = ? AND timestamp >= ? ORDER BY id ASC`
+          )
+          .all(agentId, sinceIso) as Array<Record<string, unknown>>)
+      : (this.db
+          .prepare(`SELECT * FROM usage_records WHERE agent_id = ? ORDER BY id ASC`)
+          .all(agentId) as Array<Record<string, unknown>>);
+
+    return rows.map((r) => ({
+      id: Number(r.id),
+      sessionId: String(r.session_id),
+      agentId: String(r.agent_id),
+      timestamp: String(r.timestamp),
+      inputTokens: Number(r.input_tokens),
+      outputTokens: Number(r.output_tokens),
+      cacheReadTokens: Number(r.cache_read_tokens),
+      cacheWriteTokens: Number(r.cache_write_tokens),
+      costUsd: Number(r.cost_usd),
+      rateLimitRemainingTokens:
+        r.rate_limit_remaining_tokens !== null ? Number(r.rate_limit_remaining_tokens) : null,
+      rateLimitRemainingRequests:
+        r.rate_limit_remaining_requests !== null ? Number(r.rate_limit_remaining_requests) : null,
+      rateLimitResetAt: r.rate_limit_reset_at ? String(r.rate_limit_reset_at) : null,
+    }));
+  }
+
+  // --- Human-readable Blackboard projection (.hivemind/thread.md) ---
+  private projectToWorkspaceFile(sessionId: string): void {
+    try {
+      const session = this.getSession(sessionId);
+      if (!session || !session.workspacePath || !fs.existsSync(session.workspacePath)) return;
+      const dir = path.join(session.workspacePath, ".hivemind");
+      fs.mkdirSync(dir, { recursive: true });
+      const events = this.listEvents(sessionId).filter((e) => e.visibility === "shared");
+      const lines: string[] = [
+        `# HiveMindStudio Shared Thread — ${session.title}`,
+        `> Session ID: \`${session.id}\` | Updated: ${new Date().toISOString()}`,
+        "",
+      ];
+      for (const e of events.slice(-100)) {
+        lines.push(`### #${e.seqId} [${e.actorName}] (${e.type}) — ${e.timestamp}`);
+        lines.push(e.content);
+        lines.push("");
+      }
+      fs.writeFileSync(path.join(dir, "thread.md"), lines.join("\n"), "utf8");
+    } catch {
+      // Non-fatal projection error
+    }
+  }
+
+  close(): void {
+    this.db.close();
+  }
+}

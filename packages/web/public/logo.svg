@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <linearGradient id="hiveCore" x1="16" y1="12" x2="48" y2="52" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F59E0B" />
+      <stop offset="50%" stop-color="#38BDF8" />
+      <stop offset="100%" stop-color="#A855F7" />
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="14" fill="#0B0F19" />
+  <!-- Outer connected hexagons -->
+  <polygon points="32,8 42,14 42,26 32,32 22,26 22,14" stroke="#F59E0B" stroke-width="2.2" fill="#F59E0B" fill-opacity="0.12" />
+  <polygon points="22,26 32,32 32,44 22,50 12,44 12,32" stroke="#10B981" stroke-width="2.2" fill="#10B981" fill-opacity="0.12" />
+  <polygon points="42,26 52,32 52,44 42,50 32,44 32,32" stroke="#38BDF8" stroke-width="2.2" fill="#38BDF8" fill-opacity="0.12" />
+  <!-- Central shared context core -->
+  <circle cx="32" cy="32" r="6" fill="url(#hiveCore)" />
+  <circle cx="32" cy="32" r="2.4" fill="#0B0F19" />
+</svg>
