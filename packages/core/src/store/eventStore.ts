@@ -642,6 +642,10 @@ export class EventStore {
     return { ...role, updatedAt: now };
   }
 
+  deleteProjectRole(projectId: string, agentId: string): void {
+    this.db.prepare(`DELETE FROM project_agent_roles WHERE project_id = ? AND agent_id = ?`).run(projectId, agentId);
+  }
+
   // --- Quota Snapshots (persisted Plan + 5h/Weekly Windows + Reset Time) ---
   saveQuotaSnapshot(quota: AccountQuota): void {
     this.db

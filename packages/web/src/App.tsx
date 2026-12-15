@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
   Bot,
@@ -27,6 +27,7 @@ import {
   SlidersHorizontal,
   ShieldAlert,
   Sparkles,
+  SquareTerminal,
   Square,
   Sun,
   Trash2,
@@ -59,6 +60,8 @@ import { api, createWsUrl } from "./api";
 import { AgentModal } from "./components/AgentModal";
 import { AgentRosterPage } from "./components/AgentRosterPage";
 import { EventCard } from "./components/EventCard";
+import { FileViewer } from "./components/FileViewer";
+import { LiveMessage, type StreamLane } from "./components/LiveMessage";
 import { MarkdownView } from "./components/MarkdownView";
 import { PopoverMenu } from "./components/PopoverMenu";
 import { ProjectRolesTab } from "./components/ProjectRolesTab";
@@ -66,13 +69,8 @@ import { RepoExplorerTab } from "./components/RepoExplorerTab";
 import { UsagePanel } from "./components/UsagePanel";
 import { usageColor } from "./usageFormat";
 
-interface StreamLane {
-  runId: string;
-  agentId: string;
-  agentName: string;
-  text: string;
-  error?: string;
-}
+// xterm is large and only needed once the terminal is opened
+const TerminalPanel = lazy(() => import("./components/TerminalPanel"));
 
 type MainView = "cook" | "chat-chit" | "gemini" | "roster";
 type RightTab = "usage" | "mcp" | "git" | "context";
@@ -105,6 +103,8 @@ export const App: React.FC = () => {
   const [worktrees, setWorktrees] = useState<WorktreeInfo[]>([]);
   const [selectedDiff, setSelectedDiff] = useState<string>("");
   const [lanes, setLanes] = useState<Record<string, StreamLane>>({});
+  const [showTerminal, setShowTerminal] = useState(false);
+  const [openFile, setOpenFile] = useState<AttachmentInfo | null>(null);
 
   const [composerText, setComposerText] = useState("");
   const [attachments, setAttachments] = useState<AttachmentInfo[]>([]);
@@ -341,9 +341,19 @@ export const App: React.FC = () => {
                 runId: msg.runId,
                 agentId: msg.agentId,
                 agentName: msg.agentName,
+                phase: "thinking" as const,
                 text: "",
+                startedAt: Date.now(),
               };
-              return { ...prev, [msg.runId]: { ...cur, text: cur.text + msg.chunk } };
+              const next: StreamLane =
+                msg.kind === "text"
+                  ? { ...cur, phase: "replying", text: cur.text + msg.chunk }
+                  : msg.kind === "tool"
+                  ? { ...cur, phase: "working", activity: msg.chunk }
+                  : msg.kind === "thinking"
+                  ? { ...cur, phase: "thinking" }
+                  : cur; // stderr is diagnostics, not part of the reply
+              return { ...prev, [msg.runId]: next };
             });
           } else if (msg.type === "agent_stream_done") {
             if (msg.sessionId !== curSession) return;
@@ -354,6 +364,8 @@ export const App: React.FC = () => {
                   runId: msg.runId,
                   agentId: msg.agentId,
                   agentName: agentsRef.current.find((a) => a.id === msg.agentId)?.name ?? msg.agentId,
+                  phase: "replying",
+                  startedAt: Date.now(),
                   text: copy[msg.runId]?.text ?? "",
                   error: msg.error,
                 };
@@ -393,6 +405,14 @@ export const App: React.FC = () => {
   useEffect(() => {
     threadEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [events.length, Object.keys(lanes).length]);
+
+  // Follow a reply as it grows, unless the user scrolled up to read something else
+  useEffect(() => {
+    const thread = threadEndRef.current?.parentElement;
+    if (thread && thread.scrollHeight - thread.scrollTop - thread.clientHeight < 120) {
+      thread.scrollTop = thread.scrollHeight;
+    }
+  }, [lanes]);
 
   // Sync Electron embedded Gemini WebView bounds (mounts full-size inside the dedicated Gemini Web view!)
   useEffect(() => {
@@ -1179,6 +1199,16 @@ export const App: React.FC = () => {
                   </span>
                 </div>
 
+                <button
+                  type="button"
+                  className={`btn btn-sm ${showTerminal ? "btn-active" : "btn-ghost"}`}
+                  style={{ marginLeft: "auto" }}
+                  aria-pressed={showTerminal}
+                  onClick={() => setShowTerminal((v) => !v)}
+                  title="Run your own commands in this project's folder"
+                >
+                  <SquareTerminal size={13} /> Terminal
+                </button>
                 {mainView === "cook" && (
                   <div className="driver-toggle">
                     <button
@@ -1239,6 +1269,12 @@ export const App: React.FC = () => {
                     setProjectRoles((prev) => ({ ...prev, [saved.agentId]: saved }));
                     notify(`Saved role "${saved.roleFlag}" for project "${activeProject?.name ?? ""}"`);
                   }}
+                  onClearRole={async (agentId) => {
+                    if (!activeProjectId) return;
+                    await api.deleteProjectRole(activeProjectId, agentId);
+                    setProjectRoles(({ [agentId]: _removed, ...rest }) => rest);
+                    notify("Role cleared. The Manager can now suggest one.");
+                  }}
                   onOpenRoster={() => setMainView("roster")}
                 />
               ) : (
@@ -1256,53 +1292,40 @@ export const App: React.FC = () => {
               </div>
             )}
 
-            {events.map((ev) => (
+            {events.map((ev, i) => (
               <EventCard
                 key={ev.seqId}
                 event={ev}
                 agentColor={agents.find((a) => a.id === ev.actorId)?.color}
+                continued={
+                  events[i - 1]?.actorId === ev.actorId &&
+                  events[i - 1].type === ev.type &&
+                  events[i - 1].visibility === ev.visibility
+                }
                 onToggleVisibility={() =>
                   void api.setEventVisibility(ev.seqId, ev.visibility === "private" ? "shared" : "private")
                 }
+                onOpenFile={setOpenFile}
               />
             ))}
 
-            {/* Parallel Streaming Lanes (dismissible error lanes) */}
-            {Object.keys(lanes).length > 0 && (
-              <div className="parallel-lanes">
-                {Object.values(lanes).map((lane) => (
-                  <div key={lane.runId} className="lane-card">
-                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
-                      <strong>{lane.agentName}</strong>
-                      <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                        <span style={{ fontSize: 11, color: lane.error ? "var(--rose)" : "var(--emerald)" }}>
-                          {lane.error ? "Error" : "Streaming..."}
-                        </span>
-                        {lane.error && (
-                          <button
-                            type="button"
-                            className="btn btn-sm"
-                            style={{ padding: "1px 4px" }}
-                            onClick={() =>
-                              setLanes((prev) => {
-                                const c = { ...prev };
-                                delete c[lane.runId];
-                                return c;
-                              })
-                            }
-                          >
-                            <X size={10} />
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                    <div className="lane-card-body">
-                      <MarkdownView content={lane.error ? lane.error : lane.text || "..."} />
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
+            {Object.values(lanes).map((lane) => (
+              <LiveMessage
+                key={lane.runId}
+                lane={lane}
+                agentColor={agents.find((a) => a.id === lane.agentId)?.color}
+                waitingForApproval={pendingApprovals.some(
+                  (p) => p.agentId === lane.agentId && p.sessionId === activeSessionId
+                )}
+                onDismiss={() =>
+                  setLanes((prev) => {
+                    const copy = { ...prev };
+                    delete copy[lane.runId];
+                    return copy;
+                  })
+                }
+              />
+            ))}
             <div ref={threadEndRef} />
           </div>
 
@@ -1614,9 +1637,13 @@ export const App: React.FC = () => {
                     className={`btn btn-sm ${useWorktrees ? "btn-active" : "btn-ghost"}`}
                     aria-pressed={useWorktrees}
                     onClick={() => setUseWorktrees((v) => !v)}
-                    title="Isolate parallel agents in separate Git worktrees to avoid file conflicts"
+                    title={
+                      useWorktrees
+                        ? "On: every agent in a parallel turn works in its own Git worktree"
+                        : "Auto: CLI agents get their own Git worktree only when several may edit files at once"
+                    }
                   >
-                    <GitBranch size={13} /> Worktrees {useWorktrees ? "on" : "off"}
+                    <GitBranch size={13} /> Worktrees {useWorktrees ? "on" : "auto"}
                   </button>
                   <button
                     className={`btn btn-sm ${approvalPolicy === "auto" ? "btn-warn" : "btn-ghost"}`}
@@ -1625,7 +1652,11 @@ export const App: React.FC = () => {
                       await api.setApprovalPolicy(next);
                       setApprovalPolicy(next);
                     }}
-                    title="API agents only: ask before file writes, shell commands and MCP tools, or approve them automatically"
+                    title={
+                      approvalPolicy === "ask"
+                        ? "API agents ask before they write files or run commands. Claude, Antigravity and Codex CLIs can read but not edit."
+                        : "Agents may edit files without asking. API agents may also run commands and MCP tools."
+                    }
                   >
                     <ShieldAlert size={13} /> {approvalPolicy === "ask" ? "Ask first" : "Auto-approve"}
                   </button>
@@ -1698,6 +1729,17 @@ export const App: React.FC = () => {
             </div>
           </div>
                 </>
+              )}
+              {showTerminal && activeSession && (
+                <Suspense fallback={null}>
+                  <TerminalPanel
+                    key={activeSession.workspacePath}
+                    sessionId={activeSession.id}
+                    folder={activeSession.workspacePath}
+                    theme={theme}
+                    onClose={() => setShowTerminal(false)}
+                  />
+                </Suspense>
               )}
             </main>
 
@@ -1969,6 +2011,10 @@ export const App: React.FC = () => {
           </>
         )}
       </div>
+
+      {openFile && (
+        <FileViewer file={openFile} sessionId={activeSessionId} onClose={() => setOpenFile(null)} />
+      )}
 
       {editingAgent !== null && (
         <AgentModal

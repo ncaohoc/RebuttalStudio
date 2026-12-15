@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { Crown, Save } from "lucide-react";
+import { Crown, RotateCcw, Save } from "lucide-react";
 import type {
   AgentConfig,
   EffortLevel,
@@ -16,6 +16,7 @@ interface Props {
     agentId: string,
     role: { roleFlag: string; model?: string; effort?: EffortLevel; scopes?: string[] }
   ) => Promise<void>;
+  onClearRole: (agentId: string) => Promise<void>;
   onOpenRoster: () => void;
 }
 
@@ -32,6 +33,7 @@ export const ProjectRolesTab: React.FC<Props> = ({
   projectRoles,
   onToggleManager,
   onSaveRole,
+  onClearRole,
   onOpenRoster,
 }) => {
   const [drafts, setDrafts] = useState<Record<string, DraftRow>>({});
@@ -95,6 +97,7 @@ export const ProjectRolesTab: React.FC<Props> = ({
         <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
           {readyAgents.map((agent) => {
             const isMgr = project.managerAgentId === agent.id;
+            const saved = projectRoles[agent.id];
             const d = drafts[agent.id] ?? { roleFlag: "", model: "", effort: "medium" as EffortLevel, scopes: "" };
             return (
               <div
@@ -122,9 +125,31 @@ export const ProjectRolesTab: React.FC<Props> = ({
                     <span className={`badge ${agent.driver === "api" ? "badge-api" : "badge-cli"}`}>
                       {agent.driver}
                     </span>
+                    {saved && (
+                      <span
+                        className={`badge ${saved.source === "manager" ? "badge-shared" : "badge-private"}`}
+                        title={
+                          saved.source === "manager"
+                            ? "The Manager suggested this role and may update it"
+                            : "The Manager never changes this role. Roles saved before this was tracked also show here."
+                        }
+                      >
+                        {saved.source === "manager" ? "Suggested by Manager" : "Set by you"}
+                      </span>
+                    )}
                   </div>
 
                   <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                    {saved && (
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-ghost"
+                        onClick={() => void onClearRole(agent.id)}
+                        title="Forget this saved role, so the Manager can suggest one"
+                      >
+                        <RotateCcw size={12} /> Let Manager choose
+                      </button>
+                    )}
                     <button
                       type="button"
                       className="btn btn-sm"

@@ -2,19 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
-import { HiveOrchestrator } from "../dist/index.js";
-import { apiAgent, makeFakeCli, makeTempDir, startFakeOpenAi, waitFor } from "./helpers.mjs";
-
-function setup(t) {
-  let orchestrator;
-  t.after(() => orchestrator.store.close()); // must run before the temp dir is removed
-  const dir = makeTempDir(t);
-  const workspace = path.join(dir, "ws");
-  fs.mkdirSync(workspace);
-  orchestrator = new HiveOrchestrator(path.join(dir, "test.db"));
-  const session = orchestrator.createSession("test", workspace);
-  return { dir, workspace, orchestrator, session };
-}
+import { apiAgent, makeFakeCli, setup, startFakeOpenAi, waitFor } from "./helpers.mjs";
 
 const writeFileCall = {
   content: null,
@@ -130,20 +118,53 @@ test("a CLI agent disabled only because it was missing is re-enabled once instal
   assert.equal(enabled(), true);
 });
 
-test("earlier attachments stay visible to an API agent on later turns", async (t) => {
+test("attachments are sent in full once, then stay readable on demand", async (t) => {
   const { dir, orchestrator, session } = setup(t);
   const file = path.join(dir, "notes.txt");
+  const secret = path.join(dir, "secret.txt");
   fs.writeFileSync(file, "ATTACHED-CONTENT");
-  const { baseUrl, requests } = await startFakeOpenAi(t, () => ({ content: "ok" }));
+  fs.writeFileSync(secret, "TOPSECRET");
+  const read = (id, p) => ({ id, function: { name: "read_file", arguments: JSON.stringify({ path: p }) } });
+  const { baseUrl, requests } = await startFakeOpenAi(t, (body) =>
+    body.messages.at(-1).role === "user" && JSON.stringify(body.messages.at(-1)).includes("second")
+      ? { content: null, tool_calls: [read("1", file), read("2", secret)] }
+      : { content: "ok" }
+  );
   await orchestrator.upsertAgent(apiAgent(baseUrl));
-  const send = async (content, attachments) => {
-    const count = requests.length;
+  const send = async (content, expected, attachments) => {
     await orchestrator.sendMessage({ sessionId: session.id, content, attachments });
-    await waitFor(() => requests.length > count, "API request");
+    await waitFor(() => requests.length === expected, "API request");
   };
-  await send("@fake first", [{ path: file, name: "notes.txt", kind: "file" }]);
-  await send("@fake second");
-  assert.match(JSON.stringify(requests.at(-1).messages), /ATTACHED-CONTENT/);
+  await send("@fake first", 1, [{ path: file, name: "notes.txt", kind: "file" }]);
+  await waitFor(() => orchestrator.listEvents(session.id).some((e) => e.type === "agent_message"), "reply");
+  await send("@fake second", 3);
+
+  const later = JSON.stringify(requests[1].messages);
+  assert.doesNotMatch(later, /ATTACHED-CONTENT/);
+  assert.match(later, /notes\.txt/);
+  const [attached, other] = requests[2].messages.filter((m) => m.role === "tool").map((m) => m.content);
+  assert.equal(attached, "ATTACHED-CONTENT");
+  assert.match(other, /escapes workspace/);
+});
+
+test("a Manager cannot hand workers files outside the workspace", async (t) => {
+  const { dir, send, calls } = await setupDelegation(t, { files: ["../secret.txt", "ok.txt"] });
+  fs.writeFileSync(path.join(dir, "secret.txt"), "TOPSECRET");
+  fs.writeFileSync(path.join(dir, "ws", "ok.txt"), "ALLOWED-FILE");
+  await send("please split this", 3);
+  const { prompt } = calls().find((c) => c.prompt.includes("[Delegated by Manager"));
+  assert.match(prompt, /ALLOWED-FILE/);
+  assert.doesNotMatch(prompt, /TOPSECRET/);
+});
+
+test("deleting a project role lets the Manager choose again", async (t) => {
+  const { orchestrator, session, send, role } = await setupDelegation(t, { roleFlag: "QA" });
+  orchestrator.upsertProjectRole({ projectId: session.projectId, agentId: "worker", roleFlag: "Backend" });
+  orchestrator.deleteProjectRole(session.projectId, "worker");
+  assert.equal(role(), undefined);
+  await send("please split this", 3);
+  assert.equal(role().roleFlag, "QA");
+  assert.equal(role().source, "manager");
 });
 
 // Claude-like CLI: logs argv + prompt; as Manager it replies with the contents of delegate.txt.

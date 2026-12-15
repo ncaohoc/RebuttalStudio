@@ -2,7 +2,8 @@ import { execFile, type ChildProcessWithoutNullStreams } from "node:child_proces
 import fs from "node:fs";
 import os from "node:os";
 import spawn from "cross-spawn";
-import type { QuotaWindow, UsageSample } from "@hivemind/shared";
+import type { AgentConfig, QuotaWindow, UsageSample } from "@hivemind/shared";
+import { describeToolUse } from "./activity.js";
 import { resolveCliExecutable } from "./agentDoctor.js";
 import type { CliRunContext, DriverResult } from "./types.js";
 
@@ -27,12 +28,42 @@ function killProcessTree(pid: number | undefined): void {
   }
 }
 
+const PERMISSION_ARGS: Record<string, { readOnly: string[]; edit: string[] }> = {
+  claude: {
+    readOnly: ["--permission-mode", "manual", "--disallowedTools=Write,Edit,NotebookEdit"],
+    edit: ["--permission-mode", "acceptEdits"],
+  },
+  agy: { readOnly: ["--mode", "plan"], edit: ["--mode", "accept-edits"] },
+  codex: { readOnly: ["--sandbox", "read-only"], edit: ["--sandbox", "workspace-write"] },
+};
+
+const PERMISSION_FLAG_RE =
+  /^(--permission-mode|--mode|--sandbox|-s|--allowed-?tools|--(allow-)?dangerously[\w-]*|--full-auto|--yolo)(=|$)/i;
+
+/** Whether a read-only run is enforced by the CLI itself, rather than only requested in the prompt. */
+export function enforcesReadOnly(agent: AgentConfig): boolean {
+  return (agent.cliPreset ?? "custom") in PERMISSION_ARGS;
+}
+
+/** Permission flags for this run plus the agent's own arguments, which cannot lift a read-only run. */
+function permissionAndUserArgs(ctx: CliRunContext): string[] {
+  const own = ctx.agent.cliArgs ?? [];
+  const flags = PERMISSION_ARGS[ctx.agent.cliPreset ?? "custom"];
+  if (!ctx.readOnly) return own.some((a) => PERMISSION_FLAG_RE.test(a)) ? own : [...flags.edit, ...own];
+  let dropping = false;
+  const safe = own.filter((a) => {
+    if (a.startsWith("-")) dropping = PERMISSION_FLAG_RE.test(a); // also drops the values that follow
+    return !dropping;
+  });
+  return [...flags.readOnly, ...safe];
+}
+
 function buildCliInvocation(ctx: CliRunContext): { command: string; args: string[] } {
   const preset = ctx.agent.cliPreset ?? "custom";
   const safeModel = sanitizeModelArg(ctx.agent.model);
 
   if (preset === "claude") {
-    const args = ["-p", "--output-format", "stream-json", "--verbose"];
+    const args = ["-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages"];
     if (safeModel) args.push("--model", safeModel);
     if (ctx.agent.effort && /^(low|medium|high)$/.test(ctx.agent.effort)) {
       args.push("--effort", ctx.agent.effort);
@@ -40,7 +71,7 @@ function buildCliInvocation(ctx: CliRunContext): { command: string; args: string
     if (ctx.cliSessionId) {
       args.push("--resume", ctx.cliSessionId);
     }
-    if (ctx.agent.cliArgs?.length) args.push(...ctx.agent.cliArgs);
+    args.push(...permissionAndUserArgs(ctx));
     return { command: ctx.agent.cliCommand || "claude", args };
   }
 
@@ -50,8 +81,7 @@ function buildCliInvocation(ctx: CliRunContext): { command: string; args: string
     if (ctx.agent.effort && /^(low|medium|high)$/.test(ctx.agent.effort)) {
       args.push("-c", `model_reasoning_effort=${ctx.agent.effort}`);
     }
-    if (ctx.agent.cliArgs?.length) args.push(...ctx.agent.cliArgs);
-    args.push("-");
+    args.push(...permissionAndUserArgs(ctx), "-");
     return { command: ctx.agent.cliCommand || "codex", args };
   }
 
@@ -72,13 +102,13 @@ function buildCliInvocation(ctx: CliRunContext): { command: string; args: string
   if (preset === "agy") {
     // agy runs headless on a piped prompt when -p is omitted. Passing the prompt as an argument
     // fails with ENAMETOOLONG on Windows once it exceeds ~32K characters.
-    const args: string[] = [];
+    const args: string[] = ["--output-format", "stream-json"];
     if (safeModel) args.push("--model", safeModel);
     if (ctx.agent.effort && /^(low|medium|high)$/.test(ctx.agent.effort)) {
       args.push("--effort", ctx.agent.effort);
     }
     if (ctx.cliSessionId) args.push("--resume", ctx.cliSessionId);
-    if (ctx.agent.cliArgs?.length) args.push(...ctx.agent.cliArgs);
+    args.push(...permissionAndUserArgs(ctx));
     return { command: ctx.agent.cliCommand || "agy", args };
   }
 
@@ -90,6 +120,7 @@ function buildCliInvocation(ctx: CliRunContext): { command: string; args: string
 export async function runCliAgent(ctx: CliRunContext): Promise<DriverResult> {
   const { command: rawCommand, args } = buildCliInvocation(ctx);
   const preset = ctx.agent.cliPreset ?? "custom";
+  const emitsJson = preset === "claude" || preset === "codex" || preset === "agy";
   const resolved = await resolveCliExecutable(rawCommand, ctx.agent.cliPreset);
   const command = resolved ?? rawCommand;
 
@@ -135,6 +166,67 @@ export async function runCliAgent(ctx: CliRunContext): Promise<DriverResult> {
     let usage: UsageSample | undefined;
     let streamError: string | undefined;
     const quotaWindows: QuotaWindow[] = [];
+    let agyMessage = "";
+    let streamedText = false; // the current message already reached the UI piece by piece
+
+    const streamText = (text: string) => {
+      if (!streamedText && collectedText) ctx.callbacks.onChunk("\n\n", "text");
+      streamedText = true;
+      ctx.callbacks.onChunk(text, "text");
+    };
+    /** Adds a complete message, separated from the one before it. */
+    const addMessage = (text: string) => {
+      if (!streamedText) streamText(text);
+      collectedText += collectedText ? `\n\n${text}` : text;
+      streamedText = false;
+    };
+    const thinking = () => ctx.callbacks.onChunk("", "thinking");
+
+    const handleAgyEvent = (obj: Record<string, unknown>) => {
+      const step = obj.step_update as
+        | {
+            state?: string;
+            step_type?: string;
+            tool_name?: string;
+            tool_info?: { parameters?: Record<string, unknown> };
+            text_delta?: string;
+            usage?: Record<string, number>;
+          }
+        | undefined;
+      if (step?.step_type === "tool") {
+        if (step.state === "ACTIVE" && step.tool_name) {
+          ctx.callbacks.onChunk(describeToolUse(step.tool_name, step.tool_info?.parameters), "tool");
+        } else {
+          thinking();
+        }
+      } else if (step?.step_type === "agent_response") {
+        if (step.text_delta) {
+          streamText(step.text_delta);
+          agyMessage += step.text_delta;
+        }
+        if (step.state === "DONE") {
+          if (agyMessage.trim()) addMessage(agyMessage.trim());
+          agyMessage = "";
+          if (step.usage) {
+            usage = {
+              inputTokens: (usage?.inputTokens ?? 0) + (step.usage.input_tokens ?? 0),
+              outputTokens: (usage?.outputTokens ?? 0) + (step.usage.output_tokens ?? 0),
+              cacheReadTokens: (usage?.cacheReadTokens ?? 0) + (step.usage.cache_read_tokens ?? 0),
+            };
+          }
+        }
+      }
+      const final = obj.result as { status?: string; response?: string; error?: unknown } | undefined;
+      if (final?.status && final.status !== "SUCCESS") {
+        const detail = final.error as string | { message?: string } | undefined;
+        streamError =
+          (typeof detail === "string" ? detail : detail?.message) ||
+          final.response ||
+          `Antigravity run ended with status ${final.status}.`;
+      } else if (final?.response && !collectedText) {
+        addMessage(final.response.trim());
+      }
+    };
 
     const handleJsonLine = (line: string): boolean => {
       const trimmed = line.trim();
@@ -174,12 +266,25 @@ export async function runCliAgent(ctx: CliRunContext): Promise<DriverResult> {
             });
             return true;
           }
-          if (obj.type === "assistant" && obj.message && typeof obj.message === "object") {
-            const msg = obj.message as { content?: Array<{ type?: string; text?: string }> };
+          const fromSubagent = Boolean(obj.parent_tool_use_id);
+          if (obj.type === "stream_event") {
+            const ev = obj.event as {
+              content_block?: { type?: string };
+              delta?: { type?: string; text?: string };
+            };
+            if (ev?.content_block?.type === "thinking") thinking();
+            if (ev?.delta?.type === "text_delta" && ev.delta.text && !fromSubagent) streamText(ev.delta.text);
+          } else if (obj.type === "user") {
+            thinking(); // a tool finished and its result went back to the model
+          } else if (obj.type === "assistant" && obj.message && typeof obj.message === "object") {
+            const msg = obj.message as {
+              content?: Array<{ type?: string; text?: string; name?: string; input?: Record<string, unknown> }>;
+            };
             for (const c of msg.content ?? []) {
-              if (c.type === "text" && c.text) {
-                collectedText += c.text;
-                ctx.callbacks.onChunk(c.text, "text");
+              if (c.type === "text" && c.text && !fromSubagent) {
+                addMessage(c.text);
+              } else if (c.type === "tool_use" && c.name) {
+                ctx.callbacks.onChunk(describeToolUse(c.name, c.input), "tool");
               }
             }
           } else if (obj.type === "result") {
@@ -208,11 +313,14 @@ export async function runCliAgent(ctx: CliRunContext): Promise<DriverResult> {
               typeof obj.error === "string"
                 ? obj.error
                 : (obj.error as { message?: string } | undefined)?.message ?? "Codex turn failed.";
-          } else if (obj.type === "item.completed" && obj.item && typeof obj.item === "object") {
-            const item = obj.item as { type?: string; text?: string };
-            if (item.type === "agent_message" && item.text) {
-              collectedText += item.text;
-              ctx.callbacks.onChunk(item.text, "text");
+          } else if (obj.item && typeof obj.item === "object") {
+            const item = obj.item as { type?: string; text?: string; command?: string };
+            if (item.type === "agent_message") {
+              if (obj.type === "item.completed" && item.text) addMessage(item.text);
+            } else if (obj.type === "item.started" && item.type && item.type !== "reasoning") {
+              ctx.callbacks.onChunk(describeToolUse(item.type, { command: item.command }), "tool");
+            } else {
+              thinking();
             }
           } else if (obj.type === "turn.completed" && obj.usage && typeof obj.usage === "object") {
             const u = obj.usage as Record<string, number>;
@@ -225,6 +333,11 @@ export async function runCliAgent(ctx: CliRunContext): Promise<DriverResult> {
           return true;
         }
 
+        if (preset === "agy") {
+          handleAgyEvent(obj);
+          return true;
+        }
+
         return false;
       } catch {
         return false;
@@ -232,7 +345,7 @@ export async function runCliAgent(ctx: CliRunContext): Promise<DriverResult> {
     };
 
     child.stdout.on("data", (str: string) => {
-      if (preset === "claude" || preset === "codex") {
+      if (emitsJson) {
         lineBuf += str;
         const lines = lineBuf.split(/\r?\n/);
         lineBuf = lines.pop() ?? "";
@@ -270,7 +383,7 @@ export async function runCliAgent(ctx: CliRunContext): Promise<DriverResult> {
     child.on("close", (code) => {
       cleanup();
       if (ctx.signal?.aborted) return;
-      if (lineBuf.trim() && (preset === "claude" || preset === "codex")) {
+      if (lineBuf.trim() && (emitsJson)) {
         if (!handleJsonLine(lineBuf)) {
           collectedText += lineBuf;
           ctx.callbacks.onChunk(lineBuf, "text");

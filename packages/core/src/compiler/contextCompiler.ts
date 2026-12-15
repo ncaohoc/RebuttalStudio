@@ -6,7 +6,7 @@ import type {
   ProjectAgentRole,
   SkillSummary,
 } from "@hivemind/shared";
-import { formatAttachmentsForPrompt } from "../capabilities/attachments.js";
+import { formatAttachmentRefs, formatAttachmentsForPrompt } from "../capabilities/attachments.js";
 
 export interface CompiledMessage {
   role: "user" | "assistant";
@@ -143,7 +143,12 @@ export function compileForApiAgent(params: {
     if (e.actorId === params.agent.id && e.type === "agent_message") {
       rawMessages.push({ role: "assistant", content: e.content });
     } else if (e.actorId === "user") {
-      const attached = formatAttachmentsForPrompt(e.metadata?.attachments);
+      // The content was sent in full in the turn it was attached. Agents with file tools can read it
+      // again; the Gemini API driver has none.
+      const attached =
+        params.agent.provider === "gemini"
+          ? formatAttachmentsForPrompt(e.metadata?.attachments)
+          : formatAttachmentRefs(e.metadata?.attachments);
       rawMessages.push({ role: "user", content: attached ? `${e.content}\n\n${attached}` : e.content });
     } else {
       rawMessages.push({ role: "user", content: summarizeForeignEvent(e) });
@@ -189,6 +194,7 @@ export function compileDeltaForCliAgent(params: {
   hasCliSession?: boolean;
   managerWorkers?: AgentConfig[];
   projectRoles?: ProjectAgentRole[];
+  readOnly?: boolean;
 }): CompiledCliDelta {
   const allVisible = filterVisibleEvents(params.events, params.agent.id, params.snapshotSeqId);
 
@@ -214,7 +220,11 @@ export function compileDeltaForCliAgent(params: {
 
   if (contextEvents.length > 0) {
     const lines = contextEvents.map((e) => {
-      if (e.actorId === "user") return `[User #${e.seqId}]: ${e.content}`;
+      if (e.actorId === "user") {
+        return [`[User #${e.seqId}]: ${e.content}`, formatAttachmentRefs(e.metadata?.attachments)]
+          .filter(Boolean)
+          .join("\n");
+      }
       if (e.actorId === params.agent.id) return `[You (${e.actorName}) #${e.seqId}]: ${e.content}`;
       return summarizeForeignEvent(e);
     });
@@ -237,6 +247,12 @@ export function compileDeltaForCliAgent(params: {
   if (params.scopes && params.scopes.length > 0) {
     sections.push(
       `[PARALLEL SCOPE LOCK]: You are running in parallel with other agents. Only modify files matching: ${params.scopes.join(", ")}.`
+    );
+  }
+
+  if (params.readOnly) {
+    sections.push(
+      `[READ-ONLY RUN]: The user has not allowed file changes. Do not edit files or run commands that change them. Answer directly; if changes are needed, describe them and mention that switching "Ask first" to "Auto-approve" lets you apply them.`
     );
   }
 

@@ -1,14 +1,17 @@
 import React from "react";
+import type { AttachmentInfo } from "@hivemind/shared";
 
 interface Props {
   content: string;
+  findFile?: (href: string) => AttachmentInfo | undefined; // local files that links may open
+  onOpenFile?: (file: AttachmentInfo) => void;
 }
 
 /**
  * Lightweight, zero-dependency Markdown renderer for fenced code blocks,
- * inline code, bold text, and paragraphs.
+ * inline code, links, bold text, and paragraphs.
  */
-export const MarkdownView: React.FC<Props> = ({ content }) => {
+export const MarkdownView: React.FC<Props> = ({ content, findFile, onOpenFile }) => {
   const blocks: Array<{ type: "code" | "text"; lang?: string; body: string }> = [];
   // Blank lines next to a code block would add to the block's own margin
   const pushText = (raw: string) => {
@@ -31,7 +34,7 @@ export const MarkdownView: React.FC<Props> = ({ content }) => {
   }
 
   const renderInline = (text: string) => {
-    const parts = text.split(/(`[^`]+`|\*\*[^*]+\*\*)/g);
+    const parts = text.split(/(`[^`]+`|\*\*[^*]+\*\*|!?\[[^\]\n]*\]\([^)\n]+\))/g);
     return parts.map((p, idx) => {
       if (p.startsWith("`") && p.endsWith("`") && p.length > 2) {
         return (
@@ -52,6 +55,27 @@ export const MarkdownView: React.FC<Props> = ({ content }) => {
       }
       if (p.startsWith("**") && p.endsWith("**") && p.length > 4) {
         return <strong key={idx}>{p.slice(2, -2)}</strong>;
+      }
+      const link = p.match(/^!?\[([^\]\n]*)\]\(<?([^)>\n]+)>?\)$/);
+      if (link) {
+        const [, label, href] = link;
+        if (/^https?:\/\//i.test(href)) {
+          return (
+            <a key={idx} href={href} target="_blank" rel="noreferrer">
+              {label || href}
+            </a>
+          );
+        }
+        const file = findFile?.(href);
+        return file && onOpenFile ? (
+          <button key={idx} type="button" className="link-button" title={file.path} onClick={() => onOpenFile(file)}>
+            {label || file.name}
+          </button>
+        ) : (
+          <span key={idx} title={href}>
+            {label || href}
+          </span>
+        );
       }
       return <React.Fragment key={idx}>{p}</React.Fragment>;
     });

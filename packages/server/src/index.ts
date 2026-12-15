@@ -5,7 +5,7 @@ import Fastify from "fastify";
 import cors from "@fastify/cors";
 import websocket from "@fastify/websocket";
 import fastifyStatic from "@fastify/static";
-import { HiveOrchestrator, isPathInside } from "@hivemind/core";
+import { HiveOrchestrator, isPathInside, isPreviewable } from "@hivemind/core";
 import type {
   AgentConfig,
   ApprovalPolicy,
@@ -15,6 +15,10 @@ import type {
   SendMessageRequest,
   ServerWsMessage,
 } from "@hivemind/shared";
+
+import { TerminalManager } from "./terminals.js";
+
+const LOCAL_ORIGIN_RE = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i;
 
 interface WsSocket {
   readyState: number;
@@ -29,6 +33,27 @@ export interface StartServerOptions {
   webDistDir?: string;
 }
 
+const IMAGE_TYPES: Record<string, string> = {
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".gif": "image/gif",
+  ".webp": "image/webp",
+  ".bmp": "image/bmp",
+  ".avif": "image/avif",
+  ".svg": "image/svg+xml",
+};
+
+/** Finds a previewable file from a path relative to the workspace or an absolute one. */
+function resolvePreviewFile(workspacePath: string, requested: string): string | null {
+  const root = path.resolve(workspacePath);
+  const candidates = [path.resolve(root, requested.replace(/^[/\\]+/, "")), path.resolve(requested)];
+  // Once a worktree is merged and removed, its files live on in the workspace
+  const fromWorktree = requested.match(/[/\\]\.hivemind[/\\]worktrees[/\\][^/\\]+[/\\](.+)$/);
+  if (fromWorktree) candidates.push(path.resolve(root, fromWorktree[1]));
+  return candidates.find((c) => fs.existsSync(c) && isPreviewable(root, c)) ?? null;
+}
+
 export async function startHiveServer(options: StartServerOptions = {}) {
   const port = options.port ?? Number(process.env.HIVEMIND_PORT ?? 4317);
   const host = options.host ?? "127.0.0.1";
@@ -40,7 +65,7 @@ export async function startHiveServer(options: StartServerOptions = {}) {
   const orchestrator = new HiveOrchestrator(dbPath);
   await orchestrator.init();
 
-  const app = Fastify({ logger: false });
+  const app = Fastify({ logger: false, forceCloseConnections: true });
 
   // Reject non-loopback Host headers so a DNS-rebinding website cannot read local APIs as "same origin"
   const allowedHosts = new Set(["localhost", "127.0.0.1", "[::1]", host.toLowerCase()]);
@@ -49,12 +74,21 @@ export async function startHiveServer(options: StartServerOptions = {}) {
     if (!allowedHosts.has(hostname)) {
       return reply.code(403).send({ error: "Forbidden host" });
     }
+    // CORS does not cover WebSockets, so any open website could otherwise listen to /ws
+    if (req.headers.origin && !LOCAL_ORIGIN_RE.test(req.headers.origin)) {
+      return reply.code(403).send({ error: "Forbidden origin" });
+    }
+  });
+
+  // A refused WebSocket upgrade otherwise keeps its socket open, which also blocks shutdown
+  app.addHook("onResponse", async (req, reply) => {
+    if (req.headers.upgrade && reply.statusCode >= 400) req.raw.socket.destroySoon();
   });
 
   // Fix P0 #1: Restrict CORS to localhost origins only (blocks arbitrary websites from calling local APIs)
   await app.register(cors, {
     origin: (origin, cb) => {
-      if (!origin || /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin)) {
+      if (!origin || LOCAL_ORIGIN_RE.test(origin)) {
         cb(null, true);
       } else {
         cb(new Error("Forbidden origin"), false);
@@ -66,8 +100,10 @@ export async function startHiveServer(options: StartServerOptions = {}) {
   app.addHook("onClose", async () => {
     orchestrator.stopAllRuns();
     orchestrator.mcpHost.closeAll();
+    terminals.killAll();
   });
 
+  const terminals = new TerminalManager();
   const clients = new Set<WsSocket>();
   orchestrator.on("ws", (msg: ServerWsMessage) => {
     const payload = JSON.stringify(msg);
@@ -89,6 +125,8 @@ export async function startHiveServer(options: StartServerOptions = {}) {
   });
 
   app.delete<{ Params: { id: string } }>("/api/projects/:id", async (req) => {
+    const project = orchestrator.listProjects().find((p) => p.id === req.params.id);
+    if (project) terminals.kill(path.resolve(project.path));
     orchestrator.deleteProject(req.params.id);
     return { ok: true };
   });
@@ -119,6 +157,14 @@ export async function startHiveServer(options: StartServerOptions = {}) {
       source: "user",
     }),
   }));
+
+  app.delete<{ Params: { id: string; agentId: string } }>(
+    "/api/projects/:id/roles/:agentId",
+    async (req) => {
+      orchestrator.deleteProjectRole(req.params.id, req.params.agentId);
+      return { ok: true };
+    }
+  );
 
   // --- Sessions ---
   app.get<{ Querystring: { projectId?: string } }>("/api/sessions", async (req) => ({
@@ -337,12 +383,9 @@ export async function startHiveServer(options: StartServerOptions = {}) {
     async (req, reply) => {
       const session = orchestrator.getSession(req.params.id);
       if (!session) return reply.code(404).send({ error: "Session not found" });
-      const root = path.resolve(session.workspacePath);
       const rel = (req.query.path ?? "").replace(/^[/\\]+/, "");
-      const target = path.resolve(root, rel);
-      if (!isPathInside(root, target) || !fs.existsSync(target)) {
-        return reply.code(404).send({ error: "File not found" });
-      }
+      const target = resolvePreviewFile(session.workspacePath, req.query.path ?? "");
+      if (!target) return reply.code(404).send({ error: "File not found" });
       const stat = fs.statSync(target);
       if (stat.isDirectory()) return reply.code(400).send({ error: "Path is a directory" });
       if (BINARY_FS_RE.test(target) || stat.size > 512 * 1024) {
@@ -358,6 +401,22 @@ export async function startHiveServer(options: StartServerOptions = {}) {
         content: raw.length > maxChars ? raw.slice(0, maxChars) : raw,
         truncated: raw.length > maxChars,
       };
+    }
+  );
+
+  app.get<{ Params: { id: string }; Querystring: { path: string } }>(
+    "/api/sessions/:id/fs/raw",
+    async (req, reply) => {
+      const session = orchestrator.getSession(req.params.id);
+      const target = session && resolvePreviewFile(session.workspacePath, req.query.path ?? "");
+      if (!target) return reply.code(404).send({ error: "File not found" });
+      const type = IMAGE_TYPES[path.extname(target).toLowerCase()];
+      if (!type) return reply.code(415).send({ error: "Only images can be shown directly" });
+      return reply
+        .header("content-type", type)
+        .header("x-content-type-options", "nosniff")
+        .header("content-security-policy", "sandbox; default-src 'none'; style-src 'unsafe-inline'") // SVG scripts
+        .send(fs.createReadStream(target));
     }
   );
 
@@ -405,6 +464,28 @@ export async function startHiveServer(options: StartServerOptions = {}) {
     clients.add(socket);
     socket.on("close", () => clients.delete(socket));
   });
+
+  // The terminal runs real commands, so only the studio page itself may connect (5173: Vite dev server)
+  app.get<{ Querystring: { sessionId?: string } }>(
+    "/ws/terminal",
+    {
+      websocket: true,
+      preValidation: async (req, reply) => {
+        const origin = (req.headers.origin ?? "").replace(/^https?:\/\//i, "").toLowerCase();
+        const own = (req.headers.host ?? "").toLowerCase();
+        if (!origin || ![own, "localhost:5173", "127.0.0.1:5173"].includes(origin)) {
+          return reply.code(403).send({ error: "Forbidden origin" });
+        }
+        if (!orchestrator.getSession(req.query.sessionId ?? "")) {
+          return reply.code(404).send({ error: "Session not found" });
+        }
+      },
+    },
+    (socket, req) => {
+      const session = orchestrator.getSession(req.query.sessionId ?? "");
+      if (session) void terminals.attach(path.resolve(session.workspacePath), socket);
+    }
+  );
 
   if (options.webDistDir && fs.existsSync(options.webDistDir)) {
     await app.register(fastifyStatic, {

@@ -68,6 +68,11 @@ export const api = {
       method: "PUT",
       body: JSON.stringify(role),
     }),
+  deleteProjectRole: (projectId: string, agentId: string) =>
+    jsonFetch<{ ok: boolean }>(
+      `/api/projects/${encodeURIComponent(projectId)}/roles/${encodeURIComponent(agentId)}`,
+      { method: "DELETE" }
+    ),
   setManagerAgent: (agentId: string | null) =>
     jsonFetch<{ agents: AgentConfig[] }>("/api/agents/manager", {
       method: "POST",
@@ -215,6 +220,9 @@ export const api = {
       content: string;
       truncated: boolean;
     }>(`/api/sessions/${encodeURIComponent(sessionId)}/fs/read?path=${encodeURIComponent(filePath)}`),
+
+  rawFileUrl: (sessionId: string, filePath: string) =>
+    `/api/sessions/${encodeURIComponent(sessionId)}/fs/raw?path=${encodeURIComponent(filePath)}`,
 
   // Worktrees
   listWorktrees: (sessionId: string) =>

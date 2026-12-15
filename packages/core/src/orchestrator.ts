@@ -25,6 +25,7 @@ import type {
 } from "@hivemind/shared";
 import { ApprovalGate } from "./capabilities/approvalGate.js";
 import { formatAttachmentsForPrompt } from "./capabilities/attachments.js";
+import { collectOutputFiles } from "./capabilities/outputFiles.js";
 import { SharedMcpHost } from "./capabilities/mcpHost.js";
 import { discoverSkills } from "./capabilities/skillsLoader.js";
 import {
@@ -33,6 +34,7 @@ import {
   buildManagerDelegationAppendix,
   compileDeltaForCliAgent,
   compileForApiAgent,
+  filterVisibleEvents,
   parseDelegationTasks,
 } from "./compiler/contextCompiler.js";
 import {
@@ -41,13 +43,17 @@ import {
   installCliForAgent,
 } from "./drivers/agentDoctor.js";
 import { runApiAgent } from "./drivers/apiDriver.js";
-import { runCliAgent } from "./drivers/cliDriver.js";
+import { enforcesReadOnly, runCliAgent } from "./drivers/cliDriver.js";
 import { runMcpAgent } from "./drivers/mcpDriver.js";
+import type { DriverResult } from "./drivers/types.js";
 import { EventStore } from "./store/eventStore.js";
 import { fetchAgyQuota } from "./usage/agyQuotaFetcher.js";
 import { UsageTracker } from "./usage/usageTracker.js";
-import { LockManager } from "./workspace/lockManager.js";
+import { listChangedSince, takeWorkspaceSnapshot } from "./workspace/changeDetector.js";
+import { isInScope, LockManager } from "./workspace/lockManager.js";
+import { isPathInside } from "./workspace/pathGuard.js";
 import {
+  canUseWorktrees,
   createWorktree,
   getWorktreeDiff,
   listWorktrees,
@@ -271,6 +277,11 @@ export class HiveOrchestrator extends EventEmitter {
 
   upsertProjectRole(role: Omit<ProjectAgentRole, "updatedAt">): ProjectAgentRole {
     return this.store.upsertProjectRole(role);
+  }
+
+  /** Forgets the saved role, so the Manager may suggest one again. */
+  deleteProjectRole(projectId: string, agentId: string): void {
+    this.store.deleteProjectRole(projectId, agentId);
   }
 
   // --- Sessions ---
@@ -671,8 +682,14 @@ export class HiveOrchestrator extends EventEmitter {
       : req.content;
 
     const snapshotSeqId = userEvent.seqId;
-    const useWorktrees = Boolean(req.useWorktrees) && targets.length > 1;
     const transport: DispatchTransport = req.transport ?? "auto";
+    const useWorktrees = await this.shouldUseWorktrees(
+      session,
+      targets.map((t) => t.agent),
+      Boolean(req.useWorktrees),
+      transport,
+      visibility
+    );
 
     const isTargetManager =
       targets.length === 1 &&
@@ -707,6 +724,84 @@ export class HiveOrchestrator extends EventEmitter {
     };
   }
 
+  private resolveDriver(agent: AgentConfig, transport?: DispatchTransport): AgentConfig["driver"] {
+    if (transport === "mcp") return "mcp";
+    return transport === "cli" && agent.driver !== "api" ? "cli" : agent.driver;
+  }
+
+  private postNote(session: SessionInfo, content: string, visibility: EventVisibility, targetAgentId?: string): void {
+    const event = this.store.appendEvent({
+      sessionId: session.id,
+      actorId: "system",
+      actorName: "HiveMindStudio",
+      type: "system_note",
+      content,
+      visibility,
+      targetAgentId: visibility === "private" ? targetAgentId : undefined,
+    });
+    this.broadcast({ type: "event_created", event });
+  }
+
+  /**
+   * CLI and MCP agents ignore scope locks, so two or more that may edit files in parallel each get a
+   * worktree, even when the user did not ask for it.
+   */
+  private async shouldUseWorktrees(
+    session: SessionInfo,
+    agents: AgentConfig[],
+    requested: boolean,
+    transport: DispatchTransport | undefined,
+    visibility: EventVisibility
+  ): Promise<boolean> {
+    if (agents.length < 2) return false;
+    if (requested) return true;
+    const readOnly = this.approvalGate.getPolicy() === "ask";
+    const editors = agents.filter((a) => {
+      const driver = this.resolveDriver(a, transport);
+      return driver !== "api" && !(readOnly && driver === "cli" && enforcesReadOnly(a));
+    });
+    if (editors.length < 2) return false;
+    if (await canUseWorktrees(session.workspacePath)) {
+      this.postNote(
+        session,
+        "These agents may edit files at the same time, so each one works in its own Git worktree. Review and merge the results in the Git tab.",
+        visibility
+      );
+      return true;
+    }
+    if (session.projectId) {
+      this.postNote(
+        session,
+        "⚠ These agents share one folder and may overwrite each other's edits. Separate worktrees need the project folder to be the root of a Git repository with at least one commit.",
+        visibility
+      );
+    }
+    return false;
+  }
+
+  /** CLI and MCP agents are not held back by the approval gate or locks: report what they did instead. */
+  private reportUnexpectedChanges(params: {
+    session: SessionInfo;
+    agent: AgentConfig;
+    changed: string[];
+    scopes?: string[];
+    readOnly: boolean;
+    visibility: EventVisibility;
+  }): void {
+    const { session, agent, changed, scopes, readOnly, visibility } = params;
+    const unexpected = readOnly ? changed : scopes?.length ? changed.filter((f) => !isInScope(f, scopes)) : [];
+    if (unexpected.length === 0) return;
+    const reason = readOnly ? `although "Ask first" is on` : `outside its scope (${scopes!.join(", ")})`;
+    const list = unexpected.slice(0, 20).map((f) => `- ${f}`);
+    if (unexpected.length > list.length) list.push(`- and ${unexpected.length - list.length} more`);
+    this.postNote(
+      session,
+      `⚠ Files changed while ${agent.name} was running, ${reason}:\n${list.join("\n")}`,
+      visibility,
+      agent.id
+    );
+  }
+
   private async runSingleAgent(params: {
     session: SessionInfo;
     agent: AgentConfig;
@@ -720,7 +815,7 @@ export class HiveOrchestrator extends EventEmitter {
     allowWorktreeOnDelegation?: boolean;
     focusedTaskOnly?: boolean; // Send only taskPrompt, without the shared history
     isolatedRun?: boolean; // Delegated task: leaves the agent's own conversation and cursor untouched
-  }): Promise<{ ok: boolean; agentName: string; handle: string; text?: string; filesChanged?: string[]; error?: string }> {
+  }): Promise<{ ok: boolean; agentName: string; handle: string; text?: string; filesChanged?: string[]; worktreeBranch?: string; error?: string }> {
     const {
       session,
       agent,
@@ -774,6 +869,11 @@ export class HiveOrchestrator extends EventEmitter {
       });
 
       const events = this.store.listEvents(session.id);
+      const effectiveDriver = this.resolveDriver(agent, transport);
+      const readOnly = effectiveDriver !== "api" && this.approvalGate.getPolicy() === "ask";
+      const attachedPaths = filterVisibleEvents(events, agent.id, snapshotSeqId)
+        .filter((e) => e.actorId === "user")
+        .flatMap((e) => e.metadata?.attachments?.map((a) => a.path) ?? []);
       const skills = discoverSkills(executionPath);
       const callbacks = {
         onChunk: (chunk: string, kind: "text" | "thinking" | "tool" | "stderr") => {
@@ -812,13 +912,6 @@ export class HiveOrchestrator extends EventEmitter {
         },
       };
 
-      const effectiveDriver =
-        transport === "mcp"
-          ? "mcp"
-          : transport === "cli" && agent.driver !== "api"
-          ? "cli"
-          : agent.driver;
-
       const projectRoles = session.projectId ? this.store.listProjectRoles(session.projectId) : [];
       const savedRole = projectRoles.find((r) => r.agentId === agent.id);
       const effectiveAgent: AgentConfig = {
@@ -828,9 +921,11 @@ export class HiveOrchestrator extends EventEmitter {
         roleFlag: savedRole?.roleFlag || agent.roleFlag,
       };
 
-      const result =
+      callbacks.onChunk("", "thinking");
+      const before = effectiveDriver === "api" ? null : await takeWorkspaceSnapshot(executionPath);
+      const runDriver = () =>
         effectiveDriver === "api"
-          ? await runApiAgent({
+          ? runApiAgent({
               sessionId: session.id,
               agent: effectiveAgent,
               compiled: (() => {
@@ -841,7 +936,7 @@ export class HiveOrchestrator extends EventEmitter {
                   workspacePath: executionPath,
                   skills,
                   snapshotSeqId,
-                  scopes: worktreeBranch ? undefined : scopes,
+                  scopes,
                   extraUserPrompt: taskPrompt,
                 });
                 if (managerWorkers && managerWorkers.length > 0) {
@@ -854,12 +949,13 @@ export class HiveOrchestrator extends EventEmitter {
               lockManager: this.lockManager,
               mcpHost: this.mcpHost,
               approvalGate: this.approvalGate,
-              scopes: worktreeBranch ? undefined : scopes,
+              attachedPaths,
+              scopes,
               signal: abortCtrl.signal,
               callbacks,
             })
           : effectiveDriver === "mcp"
-          ? await (() => {
+          ? (() => {
               const cursor = this.store.getAgentCursor(session.id, agent.id);
               const delta = compileDeltaForCliAgent({
                 agent: effectiveAgent,
@@ -867,10 +963,11 @@ export class HiveOrchestrator extends EventEmitter {
                 lastSeenSeqId: cursor.lastSeenSeqId,
                 snapshotSeqId,
                 taskPrompt,
-                scopes: worktreeBranch ? undefined : scopes,
+                scopes,
                 hasCliSession: false,
                 managerWorkers,
                 projectRoles,
+                readOnly,
               });
               return runMcpAgent({
                 agent: effectiveAgent,
@@ -880,7 +977,7 @@ export class HiveOrchestrator extends EventEmitter {
                 callbacks,
               });
             })()
-          : await (() => {
+          : (() => {
               const cursor = this.store.getAgentCursor(session.id, agent.id);
               const hasCliSession = !isolatedRun && agent.cliPreset === "claude" && Boolean(cursor.cliSessionId);
               const delta = compileDeltaForCliAgent({
@@ -889,20 +986,41 @@ export class HiveOrchestrator extends EventEmitter {
                 lastSeenSeqId: cursor.lastSeenSeqId,
                 snapshotSeqId,
                 taskPrompt,
-                scopes: worktreeBranch ? undefined : scopes,
+                scopes,
                 hasCliSession,
                 managerWorkers,
                 projectRoles,
+                readOnly,
               });
               return runCliAgent({
                 agent: effectiveAgent,
                 delta,
                 workspacePath: executionPath,
                 cliSessionId: isolatedRun ? undefined : cursor.cliSessionId,
+                readOnly,
                 signal: abortCtrl.signal,
                 callbacks,
               });
             })();
+
+      let result: DriverResult;
+      let changedFiles: string[] = [];
+      try {
+        result = await runDriver();
+      } finally {
+        // Also after a failed or stopped run, which may have edited files too
+        if (before) {
+          changedFiles = await listChangedSince(executionPath, before).catch(() => []);
+          this.reportUnexpectedChanges({ session, agent, changed: changedFiles, scopes, readOnly, visibility });
+        }
+      }
+      const filesChanged = result.filesChanged ?? (changedFiles.length > 0 ? changedFiles : undefined);
+      const outputFiles = collectOutputFiles({
+        text: result.text,
+        filesChanged,
+        cwd: executionPath,
+        workspacePath: session.workspacePath,
+      });
 
       if (result.quotaWindows?.length) {
         this.usageTracker.saveProviderQuota(agent.id, result.quotaWindows);
@@ -926,7 +1044,8 @@ export class HiveOrchestrator extends EventEmitter {
         visibility,
         targetAgentId: visibility === "private" ? agent.id : undefined,
         metadata: {
-          filesChanged: result.filesChanged,
+          filesChanged,
+          outputFiles: outputFiles.length > 0 ? outputFiles : undefined,
           scopeGlobs: scopes,
           worktreeBranch,
           usage: result.usage,
@@ -999,7 +1118,13 @@ export class HiveOrchestrator extends EventEmitter {
                 }
               }
               if (d.files?.length) {
-                const fileAttachments = d.files.map((f) => {
+                // A model chose these paths: only pass on what it could have read itself
+                const readable = d.files.filter((f) =>
+                  [session.workspacePath, ...attachedPaths].some((root) =>
+                    isPathInside(root, path.resolve(session.workspacePath, f))
+                  )
+                );
+                const fileAttachments = readable.map((f) => {
                   const resolved = path.isAbsolute(f) ? f : path.resolve(session.workspacePath, f);
                   return { path: resolved, name: path.basename(resolved) || f, kind: "file" as const };
                 });
@@ -1051,6 +1176,13 @@ export class HiveOrchestrator extends EventEmitter {
             this.broadcast({ type: "event_created", event: delegationNote });
 
             const workerSnapshot = delegationNote.seqId;
+            const isolateWorkers = await this.shouldUseWorktrees(
+              session,
+              workerTargets.map((wt) => wt.worker),
+              Boolean(allowWorktreeOnDelegation),
+              transport,
+              visibility
+            );
             const settled = await Promise.allSettled(
               workerTargets.map((wt) =>
                 this.runSingleAgent({
@@ -1060,7 +1192,7 @@ export class HiveOrchestrator extends EventEmitter {
                   taskPrompt: wt.curatedPrompt,
                   visibility,
                   scopes: wt.scopes,
-                  useWorktree: Boolean(allowWorktreeOnDelegation) && workerTargets.length > 1,
+                  useWorktree: isolateWorkers,
                   transport,
                   focusedTaskOnly: true,
                   isolatedRun: true,
@@ -1076,7 +1208,10 @@ export class HiveOrchestrator extends EventEmitter {
                   const files = s.value.filesChanged?.length
                     ? ` (files changed: ${s.value.filesChanged.join(", ")})`
                     : "";
-                  return `### Worker @${wt.worker.handle}${wt.roleFlag ? ` [${wt.roleFlag}]` : ""} — SUCCESS${files}\n${(
+                  const branch = s.value.worktreeBranch
+                    ? ` (not merged yet, on branch ${s.value.worktreeBranch})`
+                    : "";
+                  return `### Worker @${wt.worker.handle}${wt.roleFlag ? ` [${wt.roleFlag}]` : ""} — SUCCESS${files}${branch}\n${(
                     s.value.text ?? ""
                   ).slice(0, 2500)}`;
                 }
@@ -1111,7 +1246,8 @@ export class HiveOrchestrator extends EventEmitter {
         agentName: agent.name,
         handle: agent.handle,
         text: result.text,
-        filesChanged: result.filesChanged,
+        filesChanged,
+        worktreeBranch,
       };
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);

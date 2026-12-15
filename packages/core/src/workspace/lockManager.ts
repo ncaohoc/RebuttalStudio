@@ -17,6 +17,14 @@ function globToRegex(glob: string): RegExp {
   return new RegExp(`^${escaped}$`, "i");
 }
 
+/** A scope is a glob, or a plain file or folder path that includes everything below it. */
+export function isInScope(relPath: string, scopes: string[]): boolean {
+  return scopes.some((s) => {
+    const scope = s.replace(/[/\\]+$/, "");
+    return globToRegex(scope).test(relPath) || (!scope.includes("*") && globToRegex(`${scope}/**`).test(relPath));
+  });
+}
+
 function patternsOverlap(a: string, b: string): boolean {
   const na = normalizeRelPath(a);
   const nb = normalizeRelPath(b);
@@ -109,8 +117,7 @@ export class LockManager {
     }
 
     if (params.assignedScopes && params.assignedScopes.length > 0) {
-      const inScope = params.assignedScopes.some((s) => globToRegex(s).test(relPath));
-      if (!inScope) {
+      if (!isInScope(relPath, params.assignedScopes)) {
         return {
           ok: false,
           reason: `File "${relPath}" is outside assigned parallel scope(s): ${params.assignedScopes.join(", ")}`,

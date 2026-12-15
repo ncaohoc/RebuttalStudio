@@ -16,11 +16,11 @@ export interface ToolDefinition {
 export const WORKSPACE_TOOLS: ToolDefinition[] = [
   {
     name: "read_file",
-    description: "Read the contents of a file inside the workspace.",
+    description: "Read the contents of a file inside the workspace, or of a file the user attached.",
     parameters: {
       type: "object",
       properties: {
-        path: { type: "string", description: "Relative path inside the workspace." },
+        path: { type: "string", description: "Relative path inside the workspace, or full path of an attached file." },
       },
       required: ["path"],
     },
@@ -43,7 +43,7 @@ export const WORKSPACE_TOOLS: ToolDefinition[] = [
     parameters: {
       type: "object",
       properties: {
-        dir: { type: "string", description: "Relative directory path (default '.')." },
+        dir: { type: "string", description: "Relative directory path (default '.'), or full path of an attached folder." },
       },
     },
   },
@@ -68,13 +68,16 @@ export async function executeWorkspaceTool(params: {
   agentName: string;
   lockManager: LockManager;
   assignedScopes?: string[];
+  attachedPaths?: string[]; // Files and folders the user attached; readable even outside the workspace
 }): Promise<{ output: string; filesChanged?: string[] }> {
   const { toolName, args, workspacePath, agentId, agentName, lockManager, assignedScopes } = params;
+  const canRead = (abs: string) =>
+    [workspacePath, ...(params.attachedPaths ?? [])].some((root) => isPathInside(root, abs));
 
   if (toolName === "read_file") {
     const rel = String(args.path ?? "");
     const abs = path.resolve(workspacePath, rel);
-    if (!isPathInside(workspacePath, abs)) {
+    if (!canRead(abs)) {
       return { output: "Error: Path escapes workspace." };
     }
     if (!fs.existsSync(abs)) {
@@ -125,7 +128,7 @@ export async function executeWorkspaceTool(params: {
   if (toolName === "list_files") {
     const rel = String(args.dir ?? ".");
     const abs = path.resolve(workspacePath, rel);
-    if (!isPathInside(workspacePath, abs)) {
+    if (!canRead(abs)) {
       return { output: "Error: Path escapes workspace." };
     }
     if (!fs.existsSync(abs)) {

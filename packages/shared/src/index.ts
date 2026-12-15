@@ -37,6 +37,7 @@ export interface CanonicalEvent {
     usage?: UsageSample;
     compactedUpToSeqId?: number;
     attachments?: AttachmentInfo[];
+    outputFiles?: AttachmentInfo[]; // Files the agent changed or linked to, previewable next to its reply
     isolatedRun?: boolean; // Delegated task that ran outside the agent's own CLI conversation
   };
 }

@@ -1,7 +1,9 @@
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
+import { HiveOrchestrator } from "../dist/index.js";
 
 export function makeTempDir(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "hivemind-test-"));
@@ -69,4 +71,35 @@ export function makeFakeCli(dir, name, script) {
   const sh = path.join(dir, name);
   fs.writeFileSync(sh, `#!/bin/sh\nexec "${process.execPath}" "${js}" "$@"\n`, { mode: 0o755 });
   return sh;
+}
+
+/** Runs git with a fixed identity, independent of the developer's configuration. */
+export function git(cwd, ...args) {
+  return execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], {
+    cwd,
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+}
+
+export function initRepo(dir, files = { "readme.txt": "base" }) {
+  git(dir, "init", "-q");
+  for (const [k, v] of [["user.name", "t"], ["user.email", "t@t"], ["core.autocrlf", "false"]]) git(dir, "config", k, v);
+  for (const [name, content] of Object.entries(files)) {
+    fs.mkdirSync(path.dirname(path.join(dir, name)), { recursive: true });
+    fs.writeFileSync(path.join(dir, name), content);
+  }
+  git(dir, "add", "-A");
+  git(dir, "commit", "-qm", "base");
+}
+
+export function setup(t) {
+  let orchestrator;
+  t.after(() => orchestrator.store.close()); // must run before the temp dir is removed
+  const dir = makeTempDir(t);
+  const workspace = path.join(dir, "ws");
+  fs.mkdirSync(workspace);
+  orchestrator = new HiveOrchestrator(path.join(dir, "test.db"));
+  const session = orchestrator.createSession("test", workspace);
+  return { dir, workspace, orchestrator, session };
 }

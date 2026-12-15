@@ -92,3 +92,30 @@ test("the web client can delete projects, agents and MCP servers", async (t) => 
   assert.equal((await api.deleteAgent("qwen-cli")).ok, true);
   assert.deepEqual(await api.removeMcp("missing"), { servers: [] });
 });
+
+test("images can be previewed, other binaries and outside paths cannot", async () => {
+  const png = Buffer.from([0x89, 0x50, 0x4e, 0x47]);
+  fs.writeFileSync(path.join(dir, "ws", "c.png"), png);
+  fs.writeFileSync(path.join(dir, "ws-secret", "c.png"), png);
+  const ok = await fetch(`http://${local}${fsUrl("raw", { path: path.join(dir, "ws", "c.png") })}`);
+  assert.equal(ok.headers.get("content-type"), "image/png");
+  assert.match(ok.headers.get("content-security-policy"), /sandbox/);
+  assert.deepEqual(Buffer.from(await ok.arrayBuffer()), png);
+  assert.equal((await get(fsUrl("raw", { path: "../ws-secret/c.png" }), local)).status, 404);
+  assert.equal((await get(fsUrl("raw", { path: "src/a.txt" }), local)).status, 415);
+});
+
+test("a file from a removed worktree is previewed from the workspace", async () => {
+  const gone = path.join(dir, "ws", ".hivemind", "worktrees", "claude-1", "src", "a.txt");
+  assert.equal(JSON.parse((await get(fsUrl("read", { path: gone }), local)).body).content, "hello");
+});
+
+test("the web client can clear a project role", async (t) => {
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (url, init) => realFetch(`http://${local}${url}`, init);
+  t.after(() => (globalThis.fetch = realFetch));
+  const { projectId } = session;
+  await api.upsertProjectRole(projectId, { agentId: "claude-cli", roleFlag: "QA" });
+  assert.equal((await api.deleteProjectRole(projectId, "claude-cli")).ok, true);
+  assert.deepEqual((await api.listProjectRoles(projectId)).roles, []);
+});

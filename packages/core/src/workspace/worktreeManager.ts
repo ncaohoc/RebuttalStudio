@@ -1,16 +1,20 @@
 import { execFile } from "node:child_process";
+import crypto from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import type { WorktreeInfo } from "@hivemind/shared";
 
 const execFileAsync = promisify(execFile);
+const SNAPSHOT_MESSAGE = "hivemind: uncommitted changes when the agent started";
 
-async function runGit(cwd: string, args: string[]): Promise<string> {
+export async function runGit(cwd: string, args: string[], env?: NodeJS.ProcessEnv): Promise<string> {
   const { stdout } = await execFileAsync("git", args, {
     cwd,
     timeout: 20_000,
-    maxBuffer: 4 * 1024 * 1024,
+    maxBuffer: 64 * 1024 * 1024,
+    env: { ...process.env, ...env },
   });
   return stdout;
 }
@@ -60,6 +64,38 @@ export async function listWorktrees(workspacePath: string): Promise<WorktreeInfo
   return results;
 }
 
+/** Worktrees need a repository with at least one commit, and agents must start in its root folder. */
+export async function canUseWorktrees(workspacePath: string): Promise<boolean> {
+  try {
+    await runGit(workspacePath, ["rev-parse", "-q", "--verify", "HEAD"]);
+    return (await runGit(workspacePath, ["rev-parse", "--show-prefix"])).trim() === "";
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Commit-ish holding the workspace as it is now, so an agent in a worktree does not work on stale
+ * files. Uses a temporary index: the user's own index, files and branch are not touched.
+ */
+async function snapshotUncommitted(workspacePath: string): Promise<string> {
+  const index = path.join(os.tmpdir(), `hivemind-index-${crypto.randomUUID()}`);
+  const env = { GIT_INDEX_FILE: index };
+  try {
+    const realIndex = (await runGit(workspacePath, ["rev-parse", "--git-path", "index"])).trim();
+    fs.copyFileSync(path.resolve(workspacePath, realIndex), index);
+    await runGit(workspacePath, ["add", "-A", "--", ":/", ":(exclude).hivemind"], env);
+    const tree = (await runGit(workspacePath, ["write-tree"], env)).trim();
+    const headTree = (await runGit(workspacePath, ["rev-parse", "HEAD^{tree}"])).trim();
+    if (tree === headTree) return "HEAD";
+    const identity = ["-c", "user.name=HiveMindStudio", "-c", "user.email=hivemind@localhost"];
+    const commit = [...identity, "commit-tree", tree, "-p", "HEAD", "-m", SNAPSHOT_MESSAGE];
+    return (await runGit(workspacePath, commit)).trim();
+  } finally {
+    fs.rmSync(index, { force: true });
+  }
+}
+
 export async function createWorktree(workspacePath: string, name: string): Promise<WorktreeInfo> {
   if (!(await isGitRepo(workspacePath))) {
     throw new Error(`Workspace is not a Git repository: ${workspacePath}`);
@@ -71,7 +107,8 @@ export async function createWorktree(workspacePath: string, name: string): Promi
   fs.mkdirSync(wtRoot, { recursive: true });
   const wtPath = path.join(wtRoot, `${safeName}-${suffix}`);
 
-  await runGit(workspacePath, ["worktree", "add", "-b", branch, wtPath]);
+  const start = await snapshotUncommitted(workspacePath);
+  await runGit(workspacePath, ["worktree", "add", "-b", branch, wtPath, start]);
   const all = await listWorktrees(workspacePath);
   const created = all.find((w) => path.resolve(w.path) === path.resolve(wtPath));
   return (
@@ -108,6 +145,23 @@ export async function mergeWorktree(
   if (status.trim()) {
     await runGit(worktreePath, ["add", "-A"]);
     await runGit(worktreePath, ["commit", "-m", `hivemind: worktree changes from ${branch}`]);
+  }
+  // Replay only the agent's edits, without the copy of the user's uncommitted work they started from
+  const commits = await runGit(workspacePath, ["log", "--reverse", "--format=%H %s", `HEAD..${branch}`]);
+  const [snapshot, ...subject] = (commits.split(/\r?\n/)[0] ?? "").split(" ");
+  if (subject.join(" ") === SNAPSHOT_MESSAGE) {
+    const head = (await runGit(workspacePath, ["rev-parse", "HEAD"])).trim();
+    try {
+      await runGit(worktreePath, ["rebase", "--onto", head, snapshot]);
+    } catch {
+      await runGit(worktreePath, ["rebase", "--abort"]).catch(() => {});
+      const dirty = (await runGit(workspacePath, ["status", "--porcelain"])).trim();
+      throw new Error(
+        dirty
+          ? "The agent edited files that also have your uncommitted changes. Commit your changes in the workspace, then merge again."
+          : `${branch} conflicts with newer commits in the workspace. Merge it by hand from ${worktreePath}.`
+      );
+    }
   }
   const mergeOut = await runGit(workspacePath, ["merge", "--no-ff", branch, "-m", `Merge ${branch} via HiveMindStudio`]);
   return { output: mergeOut.trim() || `Merged ${branch} cleanly.` };

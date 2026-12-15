@@ -1,4 +1,5 @@
 import type { UsageSample } from "@hivemind/shared";
+import { describeToolUse } from "./activity.js";
 import { WORKSPACE_TOOLS, executeWorkspaceTool, type ToolDefinition } from "../capabilities/tools.js";
 import type { ApiRunContext, DriverResult } from "./types.js";
 
@@ -100,6 +101,7 @@ async function runToolWithGate(
     agentName: ctx.agent.name,
     lockManager: ctx.lockManager,
     assignedScopes: ctx.scopes,
+    attachedPaths: ctx.attachedPaths,
   });
 }
 
@@ -122,6 +124,7 @@ async function runAnthropic(ctx: ApiRunContext, apiKey: string): Promise<DriverR
   const filesChanged: string[] = [];
 
   for (let step = 0; step < 6; step++) {
+    ctx.callbacks.onChunk("", "thinking");
     const res = await fetch(`${baseUrl}/v1/messages`, {
       method: "POST",
       signal: ctx.signal,
@@ -186,7 +189,7 @@ async function runAnthropic(ctx: ApiRunContext, apiKey: string): Promise<DriverR
     const toolResults: Array<{ type: "tool_result"; tool_use_id: string; content: string }> = [];
 
     for (const tu of toolUses) {
-      ctx.callbacks.onChunk(`\n[tool:${tu.name}] ${JSON.stringify(tu.input)}\n`, "tool");
+      ctx.callbacks.onChunk(describeToolUse(tu.name, tu.input), "tool");
       const result = await runToolWithGate(ctx, tu.name, tu.input);
       if (result.filesChanged) filesChanged.push(...result.filesChanged);
       ctx.callbacks.onToolEvent?.({
@@ -230,6 +233,7 @@ async function runOpenAiCompatible(ctx: ApiRunContext, apiKey: string): Promise<
   const filesChanged: string[] = [];
 
   for (let step = 0; step < 6; step++) {
+    ctx.callbacks.onChunk("", "thinking");
     const headers: Record<string, string> = { "content-type": "application/json" };
     if (apiKey) headers["authorization"] = `Bearer ${apiKey}`;
 
@@ -289,7 +293,7 @@ async function runOpenAiCompatible(ctx: ApiRunContext, apiKey: string): Promise<
       } catch {
         args = {};
       }
-      ctx.callbacks.onChunk(`\n[tool:${tc.function.name}] ${JSON.stringify(args)}\n`, "tool");
+      ctx.callbacks.onChunk(describeToolUse(tc.function.name, args), "tool");
       const result = await runToolWithGate(ctx, tc.function.name, args);
       if (result.filesChanged) filesChanged.push(...result.filesChanged);
       ctx.callbacks.onToolEvent?.({

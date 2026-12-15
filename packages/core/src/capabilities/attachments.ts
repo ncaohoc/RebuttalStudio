@@ -31,6 +31,13 @@ function listFolderTree(dirPath: string, maxEntries = 60, maxDepth = 2): string[
   return out;
 }
 
+/** One line per attachment from an earlier turn: its content was already sent once. */
+export function formatAttachmentRefs(attachments?: AttachmentInfo[]): string {
+  return (attachments ?? [])
+    .map((a) => `[Attached earlier, read on demand: ${path.resolve(a.path)} (${a.kind})]`)
+    .join("\n");
+}
+
 export function formatAttachmentsForPrompt(attachments?: AttachmentInfo[]): string {
   if (!attachments || attachments.length === 0) return "";
   const blocks: string[] = ["<attached_files_and_folders>"];

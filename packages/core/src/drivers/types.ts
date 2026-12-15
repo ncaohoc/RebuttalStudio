@@ -32,6 +32,7 @@ export interface ApiRunContext {
   mcpHost?: SharedMcpHost;
   approvalGate?: ApprovalGate;
   scopes?: string[];
+  attachedPaths?: string[];
   signal?: AbortSignal;
   callbacks: DriverCallbacks;
 }
@@ -41,6 +42,7 @@ export interface CliRunContext {
   delta: CompiledCliDelta;
   workspacePath: string;
   cliSessionId?: string;
+  readOnly?: boolean; // Run with the CLI's own flags that prevent file edits (claude, agy, codex)
   signal?: AbortSignal;
   callbacks: DriverCallbacks;
 }
