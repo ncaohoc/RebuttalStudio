@@ -65,3 +65,15 @@ test("new files in new folders can be written, and a linked workspace root still
   fs.symlinkSync(workspacePath, path.join(dir, "ws-link"), "junction");
   assert.equal(isPathInside(path.join(dir, "ws-link"), path.join(dir, "ws-link", "a", "b", "c.txt")), true);
 });
+
+test("a path that cannot be inspected counts as outside instead of throwing", (t) => {
+  const { workspacePath } = setup(t);
+  const denied = () => {
+    throw Object.assign(new Error("EPERM: operation not permitted"), { code: "EPERM" });
+  };
+  const target = path.join(workspacePath, "locked", "file.txt");
+  const realpathSync = fs.realpathSync;
+  t.mock.method(fs, "realpathSync", (p) => (p === target ? denied() : realpathSync(p)));
+  t.mock.method(fs, "lstatSync", denied);
+  assert.equal(isPathInside(workspacePath, target), false);
+});
