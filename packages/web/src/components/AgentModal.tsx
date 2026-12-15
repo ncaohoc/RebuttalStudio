@@ -103,6 +103,7 @@ export const AgentModal: React.FC<Props> = ({ initial, onClose, onSave }) => {
                 <option value="claude">Claude Code (`claude`)</option>
                 <option value="codex">Codex CLI (`codex`)</option>
                 <option value="gemini">Gemini CLI (`gemini`)</option>
+                <option value="qwen">Qwen Code CLI (`qwen`)</option>
                 <option value="agy">Antigravity CLI (`agy`)</option>
                 <option value="custom">Custom CLI</option>
               </select>

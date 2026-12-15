@@ -32,7 +32,7 @@ export interface CanonicalEvent {
 
 export type DriverKind = "api" | "cli";
 export type ApiProvider = "openai" | "anthropic" | "gemini" | "openai-compatible";
-export type CliPreset = "claude" | "codex" | "gemini" | "agy" | "custom";
+export type CliPreset = "claude" | "codex" | "gemini" | "qwen" | "agy" | "custom";
 
 export interface AgentConfig {
   id: string;

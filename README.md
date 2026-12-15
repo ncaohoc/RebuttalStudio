@@ -4,7 +4,7 @@
   <img src="packages/web/public/logo.svg" alt="HiveMindStudio Logo" width="84" />
 </p>
 
-**HiveMindStudio** is a local-first **Multi-Agent Studio** built on a **Blackboard Architecture (Single Source of Truth)** so multiple AI agents from different providers (**Claude Code, Codex CLI, Gemini CLI, Antigravity CLI, OpenAI, Anthropic, Ollama...**) share a unified conversation & workspace context **without routing chat history through MCP**.
+**HiveMindStudio** is a local-first **Multi-Agent Studio** built on a **Blackboard Architecture (Single Source of Truth)** so multiple AI agents from different providers (**Claude Code, Codex CLI, Gemini CLI, Qwen Code CLI, Antigravity CLI, OpenAI, Anthropic, Ollama...**) share a unified conversation & workspace context **without routing chat history through MCP**.
 
 ## Key Features (Phase 1 MVP)
 

@@ -27,6 +27,12 @@ function buildCliInvocation(ctx: CliRunContext): { command: string; args: string
     return { command: ctx.agent.cliCommand || "gemini", args, useStdin: false };
   }
 
+  if (preset === "qwen") {
+    const args = ["-p", prompt];
+    if (ctx.agent.cliArgs?.length) args.push(...ctx.agent.cliArgs);
+    return { command: ctx.agent.cliCommand || "qwen", args, useStdin: false };
+  }
+
   if (preset === "agy") {
     const args = [...(ctx.agent.cliArgs ?? []), prompt];
     return { command: ctx.agent.cliCommand || "agy", args, useStdin: false };

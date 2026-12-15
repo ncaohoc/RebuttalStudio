@@ -63,6 +63,18 @@ export const DEFAULT_AGENTS: AgentConfig[] = [
     quotaCeilingTokens: 1_000_000,
   },
   {
+    id: "qwen-cli",
+    name: "Qwen Code",
+    handle: "qwen",
+    color: "#6366f1",
+    enabled: true,
+    driver: "cli",
+    cliPreset: "qwen",
+    cliCommand: "qwen",
+    quotaWindowHours: 24,
+    quotaCeilingTokens: 1_000_000,
+  },
+  {
     id: "openai-api",
     name: "OpenAI API",
     handle: "gpt",

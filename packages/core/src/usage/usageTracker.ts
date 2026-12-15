@@ -11,6 +11,9 @@ const MODEL_PRICING: Array<{ match: RegExp; inputPer1M: number; outputPer1M: num
   { match: /o3-mini|o4-mini/i, inputPer1M: 1.1, outputPer1M: 4.4, cacheReadPer1M: 0.55 },
   { match: /gemini-2\.5-flash|gemini-2\.0-flash/i, inputPer1M: 0.15, outputPer1M: 0.6, cacheReadPer1M: 0.0375 },
   { match: /gemini-2\.5-pro|gemini-1\.5-pro/i, inputPer1M: 1.25, outputPer1M: 10.0, cacheReadPer1M: 0.3125 },
+  { match: /qwen3-coder|qwen-plus|qwen2\.5-coder/i, inputPer1M: 0.4, outputPer1M: 1.2, cacheReadPer1M: 0.1 },
+  { match: /qwen-max/i, inputPer1M: 1.6, outputPer1M: 6.4, cacheReadPer1M: 0.4 },
+  { match: /qwen-turbo/i, inputPer1M: 0.05, outputPer1M: 0.2, cacheReadPer1M: 0.01 },
 ];
 
 export function estimateCostUsd(model: string | undefined, sample: UsageSample): number {
