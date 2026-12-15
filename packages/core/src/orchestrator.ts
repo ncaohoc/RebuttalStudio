@@ -190,7 +190,7 @@ export class HiveOrchestrator extends EventEmitter {
       .then((changed) => {
         if (changed) this.broadcast({ type: "usage_updated", summaries: this.getUsageSummaries(sessionId) });
       })
-      .catch((err) => console.error("[HiveMindStudio] Quota refresh failed:", err));
+      .catch((err) => console.error("[RebuttalStudio] Quota refresh failed:", err));
   }
 
   async refreshLiveQuotas(forceRefresh = false): Promise<boolean> {
@@ -427,7 +427,7 @@ export class HiveOrchestrator extends EventEmitter {
     const ev = this.store.appendEvent({
       sessionId,
       actorId: "system",
-      actorName: "HiveMind Compactor",
+      actorName: "RebuttalStudio Compactor",
       type: "checkpoint_summary",
       content: summary,
       visibility: "shared",
@@ -825,7 +825,7 @@ export class HiveOrchestrator extends EventEmitter {
     const event = this.store.appendEvent({
       sessionId: session.id,
       actorId: "system",
-      actorName: "HiveMindStudio",
+      actorName: "RebuttalStudio",
       type: "system_note",
       content,
       visibility,

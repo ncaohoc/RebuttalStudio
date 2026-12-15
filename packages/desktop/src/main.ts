@@ -31,7 +31,7 @@ async function createStudioWindow() {
     height: 920,
     minWidth: 1024,
     minHeight: 680,
-    title: "HiveMindStudio",
+    title: "RebuttalStudio",
     backgroundColor: "#090d16",
     webPreferences: {
       preload: preloadPath,
@@ -196,7 +196,7 @@ if (!gotLock) {
 
   app.whenReady().then(() => {
     createStudioWindow().catch((err) => {
-      dialog.showErrorBox("HiveMindStudio failed to start", err instanceof Error ? err.message : String(err));
+      dialog.showErrorBox("RebuttalStudio failed to start", err instanceof Error ? err.message : String(err));
       app.quit();
     });
   });

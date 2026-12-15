@@ -505,7 +505,7 @@ export const App: React.FC = () => {
       });
       notify(`Attached ${resolved.length} item(s).`);
     } else {
-      notify("Drag-and-drop requires HiveMindStudio Desktop (Electron) or use the File/Folder buttons.");
+      notify("Drag-and-drop requires RebuttalStudio Desktop (Electron) or use the File/Folder buttons.");
     }
   };
 
@@ -699,7 +699,7 @@ export const App: React.FC = () => {
     const target = projects.find((p) => p.id === projectId);
     if (
       !window.confirm(
-        `Remove project "${target?.name ?? projectId}" from HiveMindStudio?\nAll conversation threads in this project will be deleted (files on disk are untouched).`
+        `Remove project "${target?.name ?? projectId}" from RebuttalStudio?\nAll conversation threads in this project will be deleted (files on disk are untouched).`
       )
     ) {
       return;
@@ -813,8 +813,8 @@ export const App: React.FC = () => {
       <header className="topbar">
         <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
           <div className="brand">
-            <img src="/logo.png" alt="HiveMindStudio" width={26} height={26} />
-            <span>HiveMindStudio</span>
+            <img src="/logo.png" alt="RebuttalStudio" width={26} height={26} />
+            <span>RebuttalStudio</span>
           </div>
           <div className="driver-toggle">
             <button
@@ -989,7 +989,7 @@ export const App: React.FC = () => {
                 ) : (
                   <div style={{ padding: 16, textAlign: "center", fontSize: 12, width: "100%", overflow: "hidden" }}>
                     <p style={{ margin: "0 0 8px", color: "var(--text-1)" }}>
-                      Run <strong>HiveMindStudio Desktop</strong> to embed <code>gemini.google.com</code> directly here.
+                      Run <strong>RebuttalStudio Desktop</strong> to embed <code>gemini.google.com</code> directly here.
                     </p>
                     {geminiBrief && (
                       <pre className="code-block" style={{ maxHeight: 360, textAlign: "left" }}>
@@ -1294,7 +1294,7 @@ export const App: React.FC = () => {
             {events.length === 0 && (
               <div style={{ textAlign: "center", marginTop: 48, color: "var(--text-2)" }}>
                 <img src="/logo.png" alt="" width={56} height={56} style={{ marginBottom: 10 }} />
-                <h3 style={{ margin: "0 0 6px", color: "var(--text-0)" }}>HiveMindStudio Shared Blackboard</h3>
+                <h3 style={{ margin: "0 0 6px", color: "var(--text-0)" }}>RebuttalStudio Shared Blackboard</h3>
                 <p style={{ margin: 0, fontSize: 12 }}>
                   Tag enabled agents (<code>@agy</code>, <code>@claude</code>, <code>@codex</code>,{" "}
                   <code>@gemini</code>, <code>@qwen</code>) or run in parallel with scopes:{" "}

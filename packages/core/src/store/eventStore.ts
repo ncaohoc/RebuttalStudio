@@ -698,7 +698,7 @@ export class EventStore {
       fs.mkdirSync(dir, { recursive: true });
       const events = this.listEvents(sessionId).filter((e) => e.visibility === "shared");
       const lines: string[] = [
-        `# HiveMindStudio Shared Thread — ${session.title}`,
+        `# RebuttalStudio Shared Thread — ${session.title}`,
         `> Session ID: \`${session.id}\` | Updated: ${new Date().toISOString()}`,
         "",
       ];

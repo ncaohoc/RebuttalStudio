@@ -1,8 +1,8 @@
 {
   "name": "hivemind-studio",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
-  "description": "HiveMindStudio — Multi-Agent Desktop Studio with Shared Context, Parallel Execution, Skills, MCP, CLI & Embedded Gemini Web",
+  "description": "RebuttalStudio — Multi-Agent Desktop Studio with Shared Context, Parallel Execution, Skills, MCP, CLI & Embedded Gemini Web",
   "workspaces": [
     "packages/*"
   ],

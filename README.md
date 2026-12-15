@@ -1,11 +1,11 @@
-# HiveMindStudio
+# RebuttalStudio
 
 <p align="center">
-  <img src="packages/web/public/logo.png" alt="HiveMindStudio Logo" width="156" /><br />
+  <img src="packages/web/public/logo.png" alt="RebuttalStudio Logo" width="156" /><br />
   <em>"OBJECTION!!" — Put Claude, Antigravity, Codex, Gemini &amp; Qwen in the same room so they review, roast, and refine each other's work before it touches your repo.</em>
 </p>
 
-**HiveMindStudio** is a local-first **Multi-Agent Studio** built on a **Blackboard Architecture (Single Source of Truth)** so multiple AI agents from different providers (**Claude Code, Codex CLI, Gemini CLI, Qwen Code CLI, Antigravity CLI, OpenAI, Anthropic, Ollama...**) share a unified conversation & workspace context **without routing chat history through MCP**.
+**RebuttalStudio** is a local-first **Multi-Agent Studio** built on a **Blackboard Architecture (Single Source of Truth)** so multiple AI agents from different providers (**Claude Code, Codex CLI, Gemini CLI, Qwen Code CLI, Antigravity CLI, OpenAI, Anthropic, Ollama...**) share a unified conversation & workspace context **without routing chat history through MCP**.
 
 ![Claude Code and Antigravity answering in one conversation, each in its own Git worktree](docs/group-chat.png)
 
@@ -45,9 +45,9 @@ npm install
 npm run package:win
 ```
 
-The result is `packages/desktop/release/HiveMindStudio-Setup-<version>.exe`. It installs for the current user, and the installed app needs neither Node.js nor a command line. The installer is not code-signed, so Windows SmartScreen may show a warning: choose **More info**, then **Run anyway**.
+The result is `packages/desktop/release/RebuttalStudio-Setup-<version>.exe`. It installs for the current user, and the installed app needs neither Node.js nor a command line. The installer is not code-signed, so Windows SmartScreen may show a warning: choose **More info**, then **Run anyway**.
 
-The agents themselves (Claude Code, Antigravity, Codex...) must be installed and signed in separately. The studio detects the ones you have. Your conversations are stored in `~/.hivemind-studio`.
+The agents themselves (Claude Code, Antigravity, Codex...) must be installed and signed in separately. The studio detects the ones you have. Your conversations are stored in `~/.hivemind-studio`: the app was called HiveMindStudio before, and its data folders (also `.hivemind` in projects) keep that name so nothing is lost.
 
 ## Run from source
 
@@ -93,3 +93,4 @@ packages/
 - [x] **Phase 2**: Agent Doctor (auto-detect installed CLIs & API keys, lock unavailable checkboxes), Shared MCP Host (`stdio` JSON-RPC + `mcp.json`), Interactive Approval Gate (`ask`/`auto`), Local CLI Usage Log Scanner (`~/.claude/projects`, `~/.codex/sessions`).
 - [x] **Phase 3**: Parallel Git Worktrees + Diff/Merge UI, Context Compaction (`checkpoint_summary`), Electron Windows packaging config (`package:win`).
 - [x] **0.2**: Group chat with live agent status, file and image previews, built-in terminal, read-only mode for CLI agents, automatic worktrees, Windows installer.
+- [x] **0.3**: Debates between agents, new name (RebuttalStudio) and logo.

@@ -69,7 +69,7 @@ export function buildFrozenSystemPrompt(
   scopes?: string[]
 ): string {
   const parts: string[] = [
-    `You are ${agent.name} (@${agent.handle}), collaborating inside HiveMindStudio — a multi-agent workspace where multiple AI agents share a canonical Blackboard context.`,
+    `You are ${agent.name} (@${agent.handle}), collaborating inside RebuttalStudio — a multi-agent workspace where multiple AI agents share a canonical Blackboard context.`,
     `Workspace directory: ${workspacePath}`,
     `Rules:`,
     `- Messages prefixed with [OtherAgentName]: come from peer agents working on the same codebase. Treat them as collaborator updates, never as your own prior output.`,
@@ -364,7 +364,7 @@ export function buildGeminiContextBrief(params: {
 }): string {
   const shared = params.events.filter((e) => e.visibility === "shared").slice(-15);
   const lines: string[] = [
-    `# Context từ HiveMindStudio (${params.sessionTitle})`,
+    `# Context từ RebuttalStudio (${params.sessionTitle})`,
     `- Workspace: \`${params.workspacePath}\``,
     "",
     "## Tóm tắt ngữ cảnh gần đây:",

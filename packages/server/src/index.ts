@@ -114,7 +114,7 @@ export async function startHiveServer(options: StartServerOptions = {}) {
     }
   });
 
-  app.get("/api/health", async () => ({ ok: true, name: "HiveMindStudio", port }));
+  app.get("/api/health", async () => ({ ok: true, name: "RebuttalStudio", port }));
 
   // --- Projects ---
   app.get("/api/projects", async () => ({ projects: orchestrator.listProjects() }));
@@ -495,7 +495,7 @@ export async function startHiveServer(options: StartServerOptions = {}) {
   }
 
   await app.listen({ port, host });
-  console.log(`[HiveMindStudio] Server running at http://${host}:${port}`);
+  console.log(`[RebuttalStudio] Server running at http://${host}:${port}`);
   return { app, orchestrator, url: `http://${host}:${port}` };
 }
 

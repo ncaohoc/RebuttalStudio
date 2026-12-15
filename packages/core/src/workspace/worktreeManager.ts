@@ -88,7 +88,7 @@ async function snapshotUncommitted(workspacePath: string): Promise<string> {
     const tree = (await runGit(workspacePath, ["write-tree"], env)).trim();
     const headTree = (await runGit(workspacePath, ["rev-parse", "HEAD^{tree}"])).trim();
     if (tree === headTree) return "HEAD";
-    const identity = ["-c", "user.name=HiveMindStudio", "-c", "user.email=hivemind@localhost"];
+    const identity = ["-c", "user.name=RebuttalStudio", "-c", "user.email=hivemind@localhost"];
     const commit = [...identity, "commit-tree", tree, "-p", "HEAD", "-m", SNAPSHOT_MESSAGE];
     return (await runGit(workspacePath, commit)).trim();
   } finally {
@@ -163,7 +163,7 @@ export async function mergeWorktree(
       );
     }
   }
-  const mergeOut = await runGit(workspacePath, ["merge", "--no-ff", branch, "-m", `Merge ${branch} via HiveMindStudio`]);
+  const mergeOut = await runGit(workspacePath, ["merge", "--no-ff", branch, "-m", `Merge ${branch} via RebuttalStudio`]);
   return { output: mergeOut.trim() || `Merged ${branch} cleanly.` };
 }
 
