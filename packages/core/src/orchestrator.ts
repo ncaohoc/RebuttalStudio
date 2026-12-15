@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import { EventEmitter } from "node:events";
+import path from "node:path";
 import type {
   AgentAvailability,
   AgentConfig,
@@ -698,7 +699,7 @@ export class HiveOrchestrator extends EventEmitter {
     managerWorkers?: AgentConfig[];
     allowWorktreeOnDelegation?: boolean;
     focusedTaskOnly?: boolean;
-  }): Promise<void> {
+  }): Promise<{ ok: boolean; agentName: string; handle: string; text?: string; filesChanged?: string[]; error?: string }> {
     const {
       session,
       agent,
@@ -927,10 +928,11 @@ export class HiveOrchestrator extends EventEmitter {
         activeScopes: undefined,
       });
 
-      // Manager Delegation: if Manager emitted a ```hivemind-delegate``` block, dispatch workers in parallel!
+      // Manager Delegation: slice selective context/files per worker, run in parallel, then auto-synthesize!
       if (managerWorkers && managerWorkers.length > 0) {
         const delegations = parseDelegationTasks(result.text);
         if (delegations.length > 0) {
+          const allSessionEvents = this.store.listEvents(session.id);
           const workerTargets = delegations
             .map((d) => {
               const worker = managerWorkers.find(
@@ -939,7 +941,6 @@ export class HiveOrchestrator extends EventEmitter {
                   w.id.toLowerCase() === d.agent.toLowerCase()
               );
               if (!worker) return null;
-              // Persist Manager-assigned roleFlag, model, effort, scopes for the whole project!
               if (session.projectId && (d.roleFlag || d.model || d.effort)) {
                 this.store.upsertProjectRole({
                   projectId: session.projectId,
@@ -950,6 +951,31 @@ export class HiveOrchestrator extends EventEmitter {
                   scopes: d.scopes,
                 });
               }
+
+              // Build curated minimal context package specifically for this worker
+              const parts: string[] = [`[Delegated by Manager @${agent.handle}]:\n${d.task}`];
+              if (d.context) {
+                parts.push(`<manager_curated_context>\n${d.context}\n</manager_curated_context>`);
+              }
+              if (d.contextSeqIds?.length) {
+                const picked = allSessionEvents.filter((e) => d.contextSeqIds!.includes(e.seqId));
+                if (picked.length > 0) {
+                  parts.push(
+                    `<selected_history_events>\n` +
+                      picked.map((e) => `#${e.seqId} [${e.actorName}]: ${e.content}`).join("\n\n") +
+                      `\n</selected_history_events>`
+                  );
+                }
+              }
+              if (d.files?.length) {
+                const fileAttachments = d.files.map((f) => {
+                  const resolved = path.isAbsolute(f) ? f : path.resolve(session.workspacePath, f);
+                  return { path: resolved, name: path.basename(resolved) || f, kind: "file" as const };
+                });
+                const fileBlock = formatAttachmentsForPrompt(fileAttachments);
+                if (fileBlock) parts.push(fileBlock);
+              }
+
               return {
                 worker: {
                   ...worker,
@@ -958,10 +984,13 @@ export class HiveOrchestrator extends EventEmitter {
                   roleFlag: d.roleFlag || worker.roleFlag,
                 },
                 task: d.task,
+                curatedPrompt: parts.join("\n\n"),
                 scopes: d.scopes,
                 roleFlag: d.roleFlag,
                 model: d.model,
                 effort: d.effort,
+                filesCount: d.files?.length ?? 0,
+                seqCount: d.contextSeqIds?.length ?? 0,
               };
             })
             .filter((x): x is NonNullable<typeof x> => Boolean(x));
@@ -979,7 +1008,11 @@ export class HiveOrchestrator extends EventEmitter {
                     (wt) =>
                       `- @${wt.worker.handle}${wt.roleFlag ? ` [Role: ${wt.roleFlag}]` : ""}${
                         wt.model ? ` (${wt.model}${wt.effort ? ` / ${wt.effort}` : ""})` : ""
-                      }${wt.scopes?.length ? ` [${wt.scopes.join(", ")}]` : ""}: ${wt.task}`
+                      }${wt.scopes?.length ? ` [${wt.scopes.join(", ")}]` : ""}${
+                        wt.filesCount || wt.seqCount
+                          ? ` (+${wt.filesCount} files, +${wt.seqCount} msgs)`
+                          : ""
+                      }: ${wt.task}`
                   )
                   .join("\n"),
               visibility,
@@ -987,24 +1020,67 @@ export class HiveOrchestrator extends EventEmitter {
             this.broadcast({ type: "event_created", event: delegationNote });
 
             const workerSnapshot = delegationNote.seqId;
-            void Promise.allSettled(
+            const settled = await Promise.allSettled(
               workerTargets.map((wt) =>
                 this.runSingleAgent({
                   session,
                   agent: wt.worker,
                   snapshotSeqId: workerSnapshot,
-                  taskPrompt: `[Delegated by Manager @${agent.handle}]:\n${wt.task}`,
+                  taskPrompt: wt.curatedPrompt,
                   visibility,
                   scopes: wt.scopes,
                   useWorktree: Boolean(allowWorktreeOnDelegation) && workerTargets.length > 1,
                   transport,
-                  focusedTaskOnly: true, // Token-saving: worker only reads its delegated task!
+                  focusedTaskOnly: true,
                 })
               )
             );
+
+            // Auto-Synthesis: have the Manager compile a clean final summary from all worker outputs!
+            if (!abortCtrl.signal.aborted) {
+              const reportLines = settled.map((s, idx) => {
+                const wt = workerTargets[idx];
+                if (s.status === "fulfilled" && s.value.ok) {
+                  const files = s.value.filesChanged?.length
+                    ? ` (files changed: ${s.value.filesChanged.join(", ")})`
+                    : "";
+                  return `### Worker @${wt.worker.handle}${wt.roleFlag ? ` [${wt.roleFlag}]` : ""} — SUCCESS${files}\n${(
+                    s.value.text ?? ""
+                  ).slice(0, 2500)}`;
+                }
+                const errText =
+                  s.status === "fulfilled"
+                    ? s.value.error ?? "Unknown error"
+                    : s.reason instanceof Error
+                    ? s.reason.message
+                    : String(s.reason);
+                return `### Worker @${wt.worker.handle} — ERROR\n${errText}`;
+              });
+
+              const synthSnapshot = this.store.getLatestSeqId(session.id);
+              await this.runSingleAgent({
+                session,
+                agent,
+                snapshotSeqId: synthSnapshot,
+                taskPrompt:
+                  `[MANAGER SYNTHESIS — WORKER REPORTS]\nAll ${workerTargets.length} delegated worker(s) have finished. Summarize what was accomplished, list changed files, highlight any errors or conflicts, and state clear next steps for the user. Do NOT emit another hivemind-delegate block.\n\n` +
+                  reportLines.join("\n\n"),
+                visibility,
+                transport,
+                focusedTaskOnly: true,
+              });
+            }
           }
         }
       }
+
+      return {
+        ok: true,
+        agentName: agent.name,
+        handle: agent.handle,
+        text: result.text,
+        filesChanged: result.filesChanged,
+      };
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
       this.setAgentState(session.id, agent.id, {
@@ -1020,6 +1096,7 @@ export class HiveOrchestrator extends EventEmitter {
         runId,
         error: msg,
       });
+      return { ok: false, agentName: agent.name, handle: agent.handle, error: msg };
     } finally {
       this.activeRuns.delete(runId);
       for (const id of acquiredLockIds) {

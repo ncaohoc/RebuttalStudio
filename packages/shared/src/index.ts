@@ -187,6 +187,9 @@ export interface DelegationTask {
   model?: string;
   effort?: EffortLevel;
   scopes?: string[];
+  context?: string; // Manager-curated context snippet specifically for this worker
+  contextSeqIds?: number[]; // Specific Blackboard event seqIds to forward to this worker
+  files?: string[]; // Specific workspace file paths to attach only for this worker
 }
 
 export interface FileLockInfo {

@@ -270,13 +270,23 @@ export function buildManagerDelegationAppendix(
     `You hold the Manager flag. You received this user request FIRST so peer workers spend 0 tokens unless you delegate to them.`,
     `Available peer workers (and any remembered project role flags):`,
     roster,
-    `Evaluate the request. If it is simple, answer directly. If it should be split across peer workers, recommend the best agent + roleFlag + model + effort + scopes for each slice in a fenced \`hivemind-delegate\` JSON block at the end of your response:`,
+    `Evaluate the request. If it is simple, answer directly. If it should be split across peer workers, recommend the best agent + roleFlag + model + effort + scopes + optional curated context/files for each slice in a fenced \`hivemind-delegate\` JSON block at the end of your response:`,
     "```hivemind-delegate",
     `[`,
-    `  { "agent": "${workers[0]?.handle ?? "codex"}", "roleFlag": "Backend", "model": "opus", "effort": "medium", "scopes": ["src/api/**"], "task": "Specific self-contained sub-task" }`,
+    `  {`,
+    `    "agent": "${workers[0]?.handle ?? "codex"}",`,
+    `    "roleFlag": "Backend",`,
+    `    "model": "opus",`,
+    `    "effort": "medium",`,
+    `    "scopes": ["src/api/**"],`,
+    `    "files": ["src/api/auth.ts"],`,
+    `    "contextSeqIds": [1, 3],`,
+    `    "context": "Only the exact architectural notes this worker needs",`,
+    `    "task": "Specific self-contained sub-task"`,
+    `  }`,
     `]`,
     "```",
-    `HiveMindStudio will remember each worker's roleFlag/model/effort across this project and run them in parallel with ONLY their own sub-task (minimal tokens).`,
+    `Fields \`files\`, \`contextSeqIds\`, and \`context\` are optional — include ONLY what each worker strictly needs so zero tokens are wasted. After all workers finish, you will automatically receive their results to synthesize a final report for the user.`,
   ].join("\n");
 }
 
@@ -302,6 +312,13 @@ export function parseDelegationTasks(text: string): DelegationTask[] {
           effort,
           scopes: Array.isArray(item.scopes)
             ? item.scopes.map((s) => String(s).trim()).filter(Boolean)
+            : undefined,
+          context: item.context ? String(item.context).trim() : undefined,
+          contextSeqIds: Array.isArray(item.contextSeqIds)
+            ? item.contextSeqIds.map((n) => Number(n)).filter((n) => Number.isFinite(n) && n > 0)
+            : undefined,
+          files: Array.isArray(item.files)
+            ? item.files.map((f) => String(f).trim()).filter(Boolean)
             : undefined,
         };
       })
