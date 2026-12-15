@@ -92,7 +92,11 @@ function searchCommonBinDirs(cmd: string): string | null {
 }
 
 export async function resolveCliExecutable(command: string, _preset?: CliPreset): Promise<string | null> {
-  const cmd = command.trim().split(/\s+/)[0];
+  // Whole string first: an explicit path may contain spaces (e.g. C:\Program Files\...)
+  const full = command.trim().replace(/^"(.*)"$/, "$1");
+  if (/[\\/]/.test(full) && fs.existsSync(full)) return full;
+
+  const cmd = full.split(/\s+/)[0];
   if (!cmd) return null;
 
   // 1. Direct explicit path

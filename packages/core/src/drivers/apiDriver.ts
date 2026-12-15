@@ -79,7 +79,9 @@ async function runToolWithGate(
       agentName: ctx.agent.name,
       toolName,
       args,
+      signal: ctx.signal,
     });
+    if (ctx.signal?.aborted) throw new Error("Agent run stopped by user.");
     if (!approved) {
       return { output: `REJECTED BY USER: Execution of "${toolName}" was denied.` };
     }

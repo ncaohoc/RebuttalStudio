@@ -11,7 +11,8 @@
     "typecheck": "npm run typecheck -w @hivemind/shared && npm run typecheck -w @hivemind/core && npm run typecheck -w @hivemind/server && npm run typecheck -w @hivemind/web && npm run typecheck -w @hivemind/desktop",
     "dev:server": "npm run dev -w @hivemind/server",
     "dev:web": "npm run dev -w @hivemind/web",
-    "start:desktop": "npm run start -w @hivemind/desktop"
+    "start:desktop": "npm run start -w @hivemind/desktop",
+    "test": "npm run build -w @hivemind/shared && npm run build -w @hivemind/core && npm run build -w @hivemind/server && npm test -w @hivemind/core && npm test -w @hivemind/server"
   },
   "engines": {
     "node": ">=22.0.0"

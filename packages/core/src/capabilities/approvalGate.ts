@@ -49,7 +49,9 @@ export class ApprovalGate {
     agentName: string;
     toolName: string;
     args: Record<string, unknown>;
+    signal?: AbortSignal;
   }): Promise<boolean> {
+    if (params.signal?.aborted) return Promise.resolve(false);
     if (!this.requiresApproval(params.toolName)) {
       return Promise.resolve(true);
     }
@@ -66,7 +68,16 @@ export class ApprovalGate {
     };
 
     return new Promise<boolean>((resolve) => {
-      this.pending.set(req.id, { request: req, resolve });
+      // Stopping the run rejects the request, so it can neither hang nor be approved afterwards
+      const onAbort = () => this.resolve(req.id, false);
+      params.signal?.addEventListener("abort", onAbort, { once: true });
+      this.pending.set(req.id, {
+        request: req,
+        resolve: (approved) => {
+          params.signal?.removeEventListener("abort", onAbort);
+          resolve(approved);
+        },
+      });
       this.onRequested?.(req);
     });
   }

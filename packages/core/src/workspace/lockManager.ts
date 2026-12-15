@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import path from "node:path";
 import type { FileLockInfo } from "@hivemind/shared";
+import { isPathInside } from "./pathGuard.js";
 
 function normalizeRelPath(p: string): string {
   return p.replace(/\\/g, "/").replace(/^\.\//, "").replace(/^\/+/, "");
@@ -103,7 +104,7 @@ export class LockManager {
     assignedScopes?: string[];
   }): { ok: true; relPath: string } | { ok: false; reason: string } {
     const relPath = normalizeRelPath(path.relative(params.workspacePath, params.targetAbsPath));
-    if (relPath.startsWith("..")) {
+    if (!isPathInside(params.workspacePath, params.targetAbsPath)) {
       return { ok: false, reason: `Path escapes workspace: ${relPath}` };
     }
 

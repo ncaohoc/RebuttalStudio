@@ -6,6 +6,7 @@ import type {
   ProjectAgentRole,
   SkillSummary,
 } from "@hivemind/shared";
+import { formatAttachmentsForPrompt } from "../capabilities/attachments.js";
 
 export interface CompiledMessage {
   role: "user" | "assistant";
@@ -142,7 +143,8 @@ export function compileForApiAgent(params: {
     if (e.actorId === params.agent.id && e.type === "agent_message") {
       rawMessages.push({ role: "assistant", content: e.content });
     } else if (e.actorId === "user") {
-      rawMessages.push({ role: "user", content: e.content });
+      const attached = formatAttachmentsForPrompt(e.metadata?.attachments);
+      rawMessages.push({ role: "user", content: attached ? `${e.content}\n\n${attached}` : e.content });
     } else {
       rawMessages.push({ role: "user", content: summarizeForeignEvent(e) });
     }
@@ -200,7 +202,12 @@ export function compileDeltaForCliAgent(params: {
   const sinceCheckpoint = latestCheckpointIdx >= 0 ? allVisible.slice(latestCheckpointIdx) : allVisible;
 
   const contextEvents = params.hasCliSession
-    ? sinceCheckpoint.filter((e) => e.seqId > params.lastSeenSeqId && e.actorId !== params.agent.id)
+    ? sinceCheckpoint.filter(
+        (e) =>
+          e.seqId > params.lastSeenSeqId &&
+          // Own replies are already in the resumed session, except those from isolated delegated runs
+          (e.actorId !== params.agent.id || e.metadata?.isolatedRun)
+      )
     : sinceCheckpoint.filter((e) => e.seqId < params.snapshotSeqId);
 
   const sections: string[] = [];

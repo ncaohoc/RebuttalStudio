@@ -1,6 +1,7 @@
 export * from "./store/eventStore.js";
 export * from "./compiler/contextCompiler.js";
 export * from "./workspace/lockManager.js";
+export * from "./workspace/pathGuard.js";
 export * from "./workspace/worktreeManager.js";
 export * from "./usage/usageTracker.js";
 export * from "./usage/localCliUsageScanner.js";

@@ -69,11 +69,12 @@ export const AgentModal: React.FC<Props> = ({ initial, projectRole, onClose, onS
         quotaCeilingUsd: quotaCeilingUsd ? Number(quotaCeilingUsd) : undefined,
         systemPrompt: systemPrompt.trim() || undefined,
       },
-      roleFlag.trim() || model.trim()
+      projectRole || roleFlag.trim() || model.trim()
         ? {
             roleFlag: roleFlag.trim() || "Worker",
             model: model.trim() || undefined,
             effort,
+            scopes: projectRole?.scopes, // saving replaces the whole role; keep scopes set in the Roles tab
           }
         : undefined
     );

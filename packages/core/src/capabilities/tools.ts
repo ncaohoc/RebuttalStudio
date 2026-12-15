@@ -3,6 +3,7 @@ import path from "node:path";
 import { exec } from "node:child_process";
 import { promisify } from "node:util";
 import type { LockManager } from "../workspace/lockManager.js";
+import { isPathInside } from "../workspace/pathGuard.js";
 
 const execAsync = promisify(exec);
 
@@ -73,7 +74,7 @@ export async function executeWorkspaceTool(params: {
   if (toolName === "read_file") {
     const rel = String(args.path ?? "");
     const abs = path.resolve(workspacePath, rel);
-    if (!abs.startsWith(path.resolve(workspacePath))) {
+    if (!isPathInside(workspacePath, abs)) {
       return { output: "Error: Path escapes workspace." };
     }
     if (!fs.existsSync(abs)) {
@@ -124,7 +125,7 @@ export async function executeWorkspaceTool(params: {
   if (toolName === "list_files") {
     const rel = String(args.dir ?? ".");
     const abs = path.resolve(workspacePath, rel);
-    if (!abs.startsWith(path.resolve(workspacePath))) {
+    if (!isPathInside(workspacePath, abs)) {
       return { output: "Error: Path escapes workspace." };
     }
     if (!fs.existsSync(abs)) {

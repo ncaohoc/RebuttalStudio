@@ -360,6 +360,7 @@ export const App: React.FC = () => {
               return { ...prev, [msg.runId]: { ...cur, text: cur.text + msg.chunk } };
             });
           } else if (msg.type === "agent_stream_done") {
+            if (msg.sessionId !== curSession) return;
             setLanes((prev) => {
               const copy = { ...prev };
               if (msg.error) {
@@ -1704,6 +1705,8 @@ export const App: React.FC = () => {
                     setComposerText(val);
                   }}
                   onKeyDown={(e) => {
+                    // Enter that confirms an IME composition (e.g. Vietnamese Telex) must not send or edit
+                    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                     if (e.key === "Enter" && !e.shiftKey) {
                       e.preventDefault();
                       void handleSend();

@@ -37,8 +37,9 @@ declare global {
 
 async function jsonFetch<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, {
-    headers: { "content-type": "application/json", ...(init?.headers ?? {}) },
     ...init,
+    // Fastify rejects an empty body declared as JSON (e.g. DELETE), so only send the type with a body
+    headers: { ...(init?.body ? { "content-type": "application/json" } : {}), ...init?.headers },
   });
   if (!res.ok) {
     throw new Error(`HTTP ${res.status}: ${await res.text()}`);

@@ -37,6 +37,7 @@ export interface CanonicalEvent {
     usage?: UsageSample;
     compactedUpToSeqId?: number;
     attachments?: AttachmentInfo[];
+    isolatedRun?: boolean; // Delegated task that ran outside the agent's own CLI conversation
   };
 }
 
@@ -53,6 +54,7 @@ export interface AgentConfig {
   handle: string;
   color: string;
   enabled: boolean;
+  userDisabled?: boolean; // Set by the server when the user turns the agent off; blocks auto-enable on scan
   isManager?: boolean; // Lead agent that receives unmentioned prompts first and delegates to workers
   driver: DriverKind;
   // API fields
@@ -179,6 +181,7 @@ export interface ProjectAgentRole {
   model?: string;
   effort?: EffortLevel;
   scopes?: string[];
+  source?: "user" | "manager"; // Who configured it; Manager suggestions never overwrite the user's choice
   updatedAt: string;
 }
 

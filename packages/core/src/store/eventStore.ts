@@ -142,6 +142,13 @@ export class EventStore {
       // column already exists
     }
 
+    try {
+      // Rows written before this column existed are treated as the user's own choice
+      this.db.exec(`ALTER TABLE project_agent_roles ADD COLUMN source TEXT NOT NULL DEFAULT 'user';`);
+    } catch {
+      // column already exists
+    }
+
     // Backfill projects for any legacy sessions without project_id
     const legacy = this.db
       .prepare(`SELECT id, workspace_path FROM sessions WHERE project_id IS NULL`)
@@ -582,7 +589,7 @@ export class EventStore {
   listProjectRoles(projectId: string): ProjectAgentRole[] {
     const rows = this.db
       .prepare(
-        `SELECT project_id, agent_id, role_flag, model, effort, scopes_json, updated_at
+        `SELECT project_id, agent_id, role_flag, model, effort, scopes_json, source, updated_at
          FROM project_agent_roles WHERE project_id = ?`
       )
       .all(projectId) as Array<{
@@ -592,6 +599,7 @@ export class EventStore {
       model: string | null;
       effort: EffortLevel | null;
       scopes_json: string | null;
+      source: "user" | "manager";
       updated_at: string;
     }>;
     return rows.map((r) => ({
@@ -601,21 +609,24 @@ export class EventStore {
       model: r.model ?? undefined,
       effort: r.effort ?? undefined,
       scopes: r.scopes_json ? JSON.parse(r.scopes_json) : undefined,
+      source: r.source,
       updatedAt: r.updated_at,
     }));
   }
 
+  /** Replaces the whole role: omitted fields are cleared back to the agent's defaults. */
   upsertProjectRole(role: Omit<ProjectAgentRole, "updatedAt">): ProjectAgentRole {
     const now = new Date().toISOString();
     this.db
       .prepare(
-        `INSERT INTO project_agent_roles (project_id, agent_id, role_flag, model, effort, scopes_json, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO project_agent_roles (project_id, agent_id, role_flag, model, effort, scopes_json, source, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(project_id, agent_id) DO UPDATE SET
            role_flag = excluded.role_flag,
-           model = COALESCE(excluded.model, project_agent_roles.model),
-           effort = COALESCE(excluded.effort, project_agent_roles.effort),
-           scopes_json = COALESCE(excluded.scopes_json, project_agent_roles.scopes_json),
+           model = excluded.model,
+           effort = excluded.effort,
+           scopes_json = excluded.scopes_json,
+           source = excluded.source,
            updated_at = excluded.updated_at`
       )
       .run(
@@ -625,6 +636,7 @@ export class EventStore {
         role.model ?? null,
         role.effort ?? null,
         role.scopes ? JSON.stringify(role.scopes) : null,
+        role.source ?? "user",
         now
       );
     return { ...role, updatedAt: now };

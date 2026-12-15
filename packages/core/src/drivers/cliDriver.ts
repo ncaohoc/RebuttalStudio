@@ -1,6 +1,7 @@
-import { execFile, spawn } from "node:child_process";
+import { execFile, type ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
+import spawn from "cross-spawn";
 import type { QuotaWindow, UsageSample } from "@hivemind/shared";
 import { resolveCliExecutable } from "./agentDoctor.js";
 import type { CliRunContext, DriverResult } from "./types.js";
@@ -26,7 +27,7 @@ function killProcessTree(pid: number | undefined): void {
   }
 }
 
-function buildCliInvocation(ctx: CliRunContext): { command: string; args: string[]; useStdin: boolean } {
+function buildCliInvocation(ctx: CliRunContext): { command: string; args: string[] } {
   const preset = ctx.agent.cliPreset ?? "custom";
   const safeModel = sanitizeModelArg(ctx.agent.model);
 
@@ -40,7 +41,7 @@ function buildCliInvocation(ctx: CliRunContext): { command: string; args: string
       args.push("--resume", ctx.cliSessionId);
     }
     if (ctx.agent.cliArgs?.length) args.push(...ctx.agent.cliArgs);
-    return { command: ctx.agent.cliCommand || "claude", args, useStdin: true };
+    return { command: ctx.agent.cliCommand || "claude", args };
   }
 
   if (preset === "codex") {
@@ -51,46 +52,46 @@ function buildCliInvocation(ctx: CliRunContext): { command: string; args: string
     }
     if (ctx.agent.cliArgs?.length) args.push(...ctx.agent.cliArgs);
     args.push("-");
-    return { command: ctx.agent.cliCommand || "codex", args, useStdin: true };
+    return { command: ctx.agent.cliCommand || "codex", args };
   }
 
   if (preset === "gemini") {
     const args: string[] = [];
     if (safeModel) args.push("--model", safeModel);
     if (ctx.agent.cliArgs?.length) args.push(...ctx.agent.cliArgs);
-    return { command: ctx.agent.cliCommand || "gemini", args, useStdin: true };
+    return { command: ctx.agent.cliCommand || "gemini", args };
   }
 
   if (preset === "qwen") {
     const args: string[] = [];
     if (safeModel) args.push("--model", safeModel);
     if (ctx.agent.cliArgs?.length) args.push(...ctx.agent.cliArgs);
-    return { command: ctx.agent.cliCommand || "qwen", args, useStdin: true };
+    return { command: ctx.agent.cliCommand || "qwen", args };
   }
 
   if (preset === "agy") {
-    // agy.exe (Go flag) requires -p <prompt>; spawned directly with shell: false so multiline/special chars are safe
-    const args = ["-p", ctx.delta.promptText];
+    // agy runs headless on a piped prompt when -p is omitted. Passing the prompt as an argument
+    // fails with ENAMETOOLONG on Windows once it exceeds ~32K characters.
+    const args: string[] = [];
     if (safeModel) args.push("--model", safeModel);
     if (ctx.agent.effort && /^(low|medium|high)$/.test(ctx.agent.effort)) {
       args.push("--effort", ctx.agent.effort);
     }
     if (ctx.cliSessionId) args.push("--resume", ctx.cliSessionId);
     if (ctx.agent.cliArgs?.length) args.push(...ctx.agent.cliArgs);
-    return { command: ctx.agent.cliCommand || "agy", args, useStdin: false };
+    return { command: ctx.agent.cliCommand || "agy", args };
   }
 
   const cmd = ctx.agent.cliCommand || "echo";
   const args = (ctx.agent.cliArgs ?? []).filter((a) => !a.includes("{{prompt}}"));
-  return { command: cmd, args, useStdin: true };
+  return { command: cmd, args };
 }
 
 export async function runCliAgent(ctx: CliRunContext): Promise<DriverResult> {
-  const { command: rawCommand, args, useStdin } = buildCliInvocation(ctx);
+  const { command: rawCommand, args } = buildCliInvocation(ctx);
   const preset = ctx.agent.cliPreset ?? "custom";
   const resolved = await resolveCliExecutable(rawCommand, ctx.agent.cliPreset);
   const command = resolved ?? rawCommand;
-  const isCmd = process.platform === "win32" && /\.(cmd|bat)$/i.test(command);
 
   const safeCwd =
     ctx.workspacePath && fs.existsSync(ctx.workspacePath)
@@ -98,11 +99,12 @@ export async function runCliAgent(ctx: CliRunContext): Promise<DriverResult> {
       : os.homedir();
 
   return new Promise<DriverResult>((resolve, reject) => {
+    // cross-spawn quotes the command and arguments correctly for .cmd/.bat shims on Windows
     const child = spawn(command, args, {
       cwd: safeCwd,
-      shell: isCmd,
+      stdio: "pipe",
       env: { ...process.env },
-    });
+    }) as ChildProcessWithoutNullStreams;
 
     // Prevent EPIPE crash if CLI exits before stdin finishes writing
     child.stdin.on("error", () => {});
@@ -296,9 +298,6 @@ export async function runCliAgent(ctx: CliRunContext): Promise<DriverResult> {
       });
     });
 
-    if (useStdin) {
-      child.stdin.write(ctx.delta.promptText);
-    }
-    child.stdin.end();
+    child.stdin.end(ctx.delta.promptText);
   });
 }

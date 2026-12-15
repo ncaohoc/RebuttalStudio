@@ -55,6 +55,12 @@ npm run dev:server
 npm run dev:web
 ```
 
+Run the tests (builds shared, core and server first):
+
+```bash
+npm test
+```
+
 ## Roadmap
 
 - [x] **Phase 1**: Monorepo, SQLite Event Store, Context Compiler + Delta Injection, Hybrid CLI + API Drivers, Parallel Scope Locks, Usage Tracker, Electron Desktop Shell with Embedded Gemini Web.

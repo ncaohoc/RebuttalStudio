@@ -173,10 +173,20 @@ export class HiveOrchestrator extends EventEmitter {
   async init(): Promise<void> {
     await this.mcpHost.syncAndConnect();
     await this.refreshAvailability(true);
-    await this.refreshLiveQuotas(false);
+    this.refreshLiveQuotasInBackground();
   }
 
-  async refreshLiveQuotas(forceRefresh = false): Promise<void> {
+  /** The provider lookup can take up to 15s, so callers never wait; clients get `usage_updated`. */
+  refreshLiveQuotasInBackground(sessionId?: string, forceRefresh = false): void {
+    this.refreshLiveQuotas(forceRefresh)
+      .then((changed) => {
+        if (changed) this.broadcast({ type: "usage_updated", summaries: this.getUsageSummaries(sessionId) });
+      })
+      .catch((err) => console.error("[HiveMindStudio] Quota refresh failed:", err));
+  }
+
+  async refreshLiveQuotas(forceRefresh = false): Promise<boolean> {
+    let changed = false;
     const agents = this.store.listAgents();
     await Promise.all(
       agents.map(async (agent) => {
@@ -185,10 +195,12 @@ export class HiveOrchestrator extends EventEmitter {
           const windows = await fetchAgyQuota(agent, forceRefresh);
           if (windows && windows.length > 0) {
             this.usageTracker.saveProviderQuota(agent.id, windows);
+            changed = true;
           }
         }
       })
     );
+    return changed;
   }
 
   private broadcast(msg: ServerWsMessage): void {
@@ -206,8 +218,8 @@ export class HiveOrchestrator extends EventEmitter {
       if (!r.available && agent.enabled) {
         // Force-disable agents that are not installed / not configured
         this.store.upsertAgent({ ...agent, enabled: false });
-      } else if (autoEnableDetected && r.available && !agent.enabled && agent.driver === "cli") {
-        // Auto-enable detected installed CLIs on startup
+      } else if (autoEnableDetected && r.available && !agent.enabled && !agent.userDisabled && agent.driver === "cli") {
+        // Auto-enable detected installed CLIs on startup, unless the user turned them off
         this.store.upsertAgent({ ...agent, enabled: true });
       }
     }
@@ -248,7 +260,7 @@ export class HiveOrchestrator extends EventEmitter {
     }
     if (agentId) {
       const a = this.store.listAgents().find((x) => x.id === agentId);
-      if (a && !a.enabled) this.store.upsertAgent({ ...a, enabled: true });
+      if (a && !a.enabled) this.store.upsertAgent({ ...a, enabled: true, userDisabled: false });
     }
     return this.store.setProjectManager(projectId, agentId);
   }
@@ -300,6 +312,9 @@ export class HiveOrchestrator extends EventEmitter {
       ...agent,
       apiKey: agent.apiKey !== undefined ? agent.apiKey : existing?.apiKey,
       hasApiKey: undefined,
+      // Only an explicit on -> off switch (or creating it off) counts as the user's choice;
+      // an agent that is off because its CLI is missing must still auto-enable later.
+      userDisabled: agent.enabled ? false : existing && !existing.enabled ? existing.userDisabled : true,
     };
     const availability = await checkAgentAvailability(merged, this.mcpHost.listStatuses());
     this.availabilityMap.set(merged.id, availability);
@@ -328,7 +343,12 @@ export class HiveOrchestrator extends EventEmitter {
     for (const a of this.store.listAgents()) {
       const next = agentId !== null && a.id === agentId && (this.availabilityMap.get(a.id)?.available ?? false);
       if (Boolean(a.isManager) !== next) {
-        this.store.upsertAgent({ ...a, isManager: next, enabled: next ? true : a.enabled });
+        this.store.upsertAgent({
+          ...a,
+          isManager: next,
+          enabled: next ? true : a.enabled,
+          userDisabled: next ? false : a.userDisabled,
+        });
       }
     }
     return this.listPublicAgents();
@@ -698,7 +718,8 @@ export class HiveOrchestrator extends EventEmitter {
     transport?: DispatchTransport;
     managerWorkers?: AgentConfig[];
     allowWorktreeOnDelegation?: boolean;
-    focusedTaskOnly?: boolean;
+    focusedTaskOnly?: boolean; // Send only taskPrompt, without the shared history
+    isolatedRun?: boolean; // Delegated task: leaves the agent's own conversation and cursor untouched
   }): Promise<{ ok: boolean; agentName: string; handle: string; text?: string; filesChanged?: string[]; error?: string }> {
     const {
       session,
@@ -712,6 +733,7 @@ export class HiveOrchestrator extends EventEmitter {
       managerWorkers,
       allowWorktreeOnDelegation,
       focusedTaskOnly,
+      isolatedRun,
     } = params;
     const runId = crypto.randomUUID();
     const abortCtrl = new AbortController();
@@ -814,12 +836,13 @@ export class HiveOrchestrator extends EventEmitter {
               compiled: (() => {
                 const compiled = compileForApiAgent({
                   agent: effectiveAgent,
-                  events: focusedTaskOnly ? [] : events,
+                  // The triggering message is replaced by taskPrompt, which also carries its attachments
+                  events: focusedTaskOnly ? [] : events.filter((e) => e.seqId !== snapshotSeqId),
                   workspacePath: executionPath,
                   skills,
                   snapshotSeqId,
                   scopes: worktreeBranch ? undefined : scopes,
-                  extraUserPrompt: focusedTaskOnly ? taskPrompt : undefined,
+                  extraUserPrompt: taskPrompt,
                 });
                 if (managerWorkers && managerWorkers.length > 0) {
                   compiled.systemPrompt += `\n\n${buildManagerDelegationAppendix(managerWorkers, projectRoles)}`;
@@ -859,7 +882,7 @@ export class HiveOrchestrator extends EventEmitter {
             })()
           : await (() => {
               const cursor = this.store.getAgentCursor(session.id, agent.id);
-              const hasCliSession = agent.cliPreset === "claude" && Boolean(cursor.cliSessionId);
+              const hasCliSession = !isolatedRun && agent.cliPreset === "claude" && Boolean(cursor.cliSessionId);
               const delta = compileDeltaForCliAgent({
                 agent: effectiveAgent,
                 events: focusedTaskOnly ? [] : events,
@@ -875,7 +898,7 @@ export class HiveOrchestrator extends EventEmitter {
                 agent: effectiveAgent,
                 delta,
                 workspacePath: executionPath,
-                cliSessionId: cursor.cliSessionId,
+                cliSessionId: isolatedRun ? undefined : cursor.cliSessionId,
                 signal: abortCtrl.signal,
                 callbacks,
               });
@@ -884,8 +907,7 @@ export class HiveOrchestrator extends EventEmitter {
       if (result.quotaWindows?.length) {
         this.usageTracker.saveProviderQuota(agent.id, result.quotaWindows);
       } else if (agent.driver === "cli" && agent.cliPreset === "agy") {
-        const agyWins = await fetchAgyQuota(agent, true);
-        if (agyWins?.length) this.usageTracker.saveProviderQuota(agent.id, agyWins);
+        this.refreshLiveQuotasInBackground(session.id, true);
       }
       if (result.usage) {
         this.usageTracker.record(session.id, agent, result.usage);
@@ -908,11 +930,18 @@ export class HiveOrchestrator extends EventEmitter {
           scopeGlobs: scopes,
           worktreeBranch,
           usage: result.usage,
+          isolatedRun,
         },
       });
 
       // Fix P0 #4: Advance cursor to snapshotSeqId (NOT agentEvent.seqId) so parallel peers' replies aren't skipped!
-      this.store.updateAgentCursor(session.id, agent.id, snapshotSeqId, result.cliSessionId);
+      // Focused runs only got a curated prompt, so the shared history stays unread for the next turn.
+      if (!isolatedRun) {
+        const seenSeqId = focusedTaskOnly
+          ? this.store.getAgentCursor(session.id, agent.id).lastSeenSeqId
+          : snapshotSeqId;
+        this.store.updateAgentCursor(session.id, agent.id, seenSeqId, result.cliSessionId);
+      }
       this.broadcast({ type: "event_created", event: agentEvent });
       this.broadcast({
         type: "agent_stream_done",
@@ -941,14 +970,16 @@ export class HiveOrchestrator extends EventEmitter {
                   w.id.toLowerCase() === d.agent.toLowerCase()
               );
               if (!worker) return null;
-              if (session.projectId && (d.roleFlag || d.model || d.effort)) {
+              const saved = projectRoles.find((r) => r.agentId === worker.id);
+              if (session.projectId && saved?.source !== "user" && (d.roleFlag || d.model || d.effort)) {
                 this.store.upsertProjectRole({
                   projectId: session.projectId,
                   agentId: worker.id,
-                  roleFlag: d.roleFlag || worker.roleFlag || "Worker",
-                  model: d.model,
-                  effort: d.effort,
-                  scopes: d.scopes,
+                  roleFlag: d.roleFlag || saved?.roleFlag || worker.roleFlag || "Worker",
+                  model: d.model ?? saved?.model,
+                  effort: d.effort ?? saved?.effort,
+                  scopes: d.scopes ?? saved?.scopes,
+                  source: "manager",
                 });
               }
 
@@ -1032,6 +1063,7 @@ export class HiveOrchestrator extends EventEmitter {
                   useWorktree: Boolean(allowWorktreeOnDelegation) && workerTargets.length > 1,
                   transport,
                   focusedTaskOnly: true,
+                  isolatedRun: true,
                 })
               )
             );

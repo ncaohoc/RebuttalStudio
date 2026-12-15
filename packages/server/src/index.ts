@@ -5,7 +5,7 @@ import Fastify from "fastify";
 import cors from "@fastify/cors";
 import websocket from "@fastify/websocket";
 import fastifyStatic from "@fastify/static";
-import { HiveOrchestrator } from "@hivemind/core";
+import { HiveOrchestrator, isPathInside } from "@hivemind/core";
 import type {
   AgentConfig,
   ApprovalPolicy,
@@ -41,6 +41,15 @@ export async function startHiveServer(options: StartServerOptions = {}) {
   await orchestrator.init();
 
   const app = Fastify({ logger: false });
+
+  // Reject non-loopback Host headers so a DNS-rebinding website cannot read local APIs as "same origin"
+  const allowedHosts = new Set(["localhost", "127.0.0.1", "[::1]", host.toLowerCase()]);
+  app.addHook("onRequest", async (req, reply) => {
+    const hostname = (req.headers.host ?? "").toLowerCase().replace(/:\d+$/, "");
+    if (!allowedHosts.has(hostname)) {
+      return reply.code(403).send({ error: "Forbidden host" });
+    }
+  });
 
   // Fix P0 #1: Restrict CORS to localhost origins only (blocks arbitrary websites from calling local APIs)
   await app.register(cors, {
@@ -107,6 +116,7 @@ export async function startHiveServer(options: StartServerOptions = {}) {
       model: req.body.model,
       effort: req.body.effort,
       scopes: req.body.scopes,
+      source: "user",
     }),
   }));
 
@@ -229,7 +239,9 @@ export async function startHiveServer(options: StartServerOptions = {}) {
 
   // --- Usage, Skills, Locks ---
   app.get<{ Querystring: { sessionId?: string; refresh?: string } }>("/api/usage", async (req) => {
-    await orchestrator.refreshLiveQuotas(req.query.refresh === "1");
+    // Only an explicit "Refresh" click waits for the provider; page loads stay instant
+    if (req.query.refresh === "1") await orchestrator.refreshLiveQuotas(true);
+    else orchestrator.refreshLiveQuotasInBackground(req.query.sessionId);
     return {
       summaries: orchestrator.getUsageSummaries(req.query.sessionId),
     };
@@ -290,7 +302,7 @@ export async function startHiveServer(options: StartServerOptions = {}) {
       const root = path.resolve(session.workspacePath);
       const relDir = (req.query.dir ?? "").replace(/^[/\\]+/, "");
       const target = path.resolve(root, relDir);
-      if (!target.toLowerCase().startsWith(root.toLowerCase()) || !fs.existsSync(target)) {
+      if (!isPathInside(root, target) || !fs.existsSync(target)) {
         return reply.code(400).send({ error: "Invalid directory" });
       }
       const entries = fs
@@ -328,7 +340,7 @@ export async function startHiveServer(options: StartServerOptions = {}) {
       const root = path.resolve(session.workspacePath);
       const rel = (req.query.path ?? "").replace(/^[/\\]+/, "");
       const target = path.resolve(root, rel);
-      if (!target.toLowerCase().startsWith(root.toLowerCase()) || !fs.existsSync(target)) {
+      if (!isPathInside(root, target) || !fs.existsSync(target)) {
         return reply.code(404).send({ error: "File not found" });
       }
       const stat = fs.statSync(target);

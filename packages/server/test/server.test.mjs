@@ -1,0 +1,94 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import http from "node:http";
+import os from "node:os";
+import path from "node:path";
+import test, { after, before } from "node:test";
+import { makeFakeCli } from "../../core/test/helpers.mjs";
+import { api } from "../../web/src/api.ts";
+import { startHiveServer } from "../dist/index.js";
+
+const PORT = 45317;
+let dir;
+let server;
+let session;
+let startupMs;
+
+before(async () => {
+  dir = fs.mkdtempSync(path.join(os.tmpdir(), "hivemind-server-test-"));
+  // Isolate from the developer's real config and installed CLIs.
+  for (const key of ["HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "PATH"]) process.env[key] = dir;
+  fs.mkdirSync(path.join(dir, "ws", "src"), { recursive: true });
+  fs.mkdirSync(path.join(dir, "ws-secret"));
+  fs.writeFileSync(path.join(dir, "ws", "src", "a.txt"), "hello");
+  fs.writeFileSync(path.join(dir, "ws-secret", "s.txt"), "TOPSECRET");
+  // Installed agy whose quota lookup is slow (found via %LOCALAPPDATA%/agy/bin)
+  makeFakeCli(path.join(dir, "agy", "bin"), "agy", "await new Promise((r) => setTimeout(r, 4000));");
+  const startedAt = Date.now();
+  server = await startHiveServer({ port: PORT, dbPath: path.join(dir, "test.db") });
+  startupMs = Date.now() - startedAt;
+  session = server.orchestrator.createSession("t", path.join(dir, "ws"));
+});
+
+after(async () => {
+  await server?.app.close();
+  server?.orchestrator.store.close();
+  fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+});
+
+function get(urlPath, host) {
+  return new Promise((resolve, reject) => {
+    http
+      .get({ host: "127.0.0.1", port: PORT, path: urlPath, agent: false, headers: { host } }, (res) => {
+        let body = "";
+        res.on("data", (d) => (body += d));
+        res.on("end", () => resolve({ status: res.statusCode, body }));
+      })
+      .on("error", reject);
+  });
+}
+
+const local = `127.0.0.1:${PORT}`;
+const fsUrl = (kind, query) => `/api/sessions/${session.id}/fs/${kind}?${new URLSearchParams(query)}`;
+
+test("file explorer refuses sibling directories sharing the workspace prefix", async () => {
+  assert.equal((await get(fsUrl("read", { path: "../ws-secret/s.txt" }), local)).status, 404);
+  assert.equal((await get(fsUrl("list", { dir: "../ws-secret" }), local)).status, 400);
+});
+
+test("file explorer serves files inside the workspace", async () => {
+  const read = await get(fsUrl("read", { path: "src/a.txt" }), local);
+  assert.equal(JSON.parse(read.body).content, "hello");
+  assert.equal((await get(fsUrl("list", {}), local)).status, 200);
+});
+
+test("requests with a foreign Host header are rejected (DNS rebinding)", async () => {
+  for (const host of [`evil.com:${PORT}`, `127.0.0.1.evil.com:${PORT}`, `localhost.evil.com`]) {
+    assert.equal((await get("/api/sessions", host)).status, 403, host);
+  }
+});
+
+test("loopback Host headers are accepted", async () => {
+  for (const host of [local, `localhost:${PORT}`, "localhost:5173", `[::1]:${PORT}`]) {
+    assert.equal((await get("/api/sessions", host)).status, 200, host);
+  }
+});
+
+test("startup and usage requests do not wait for the agy quota lookup", async () => {
+  const agy = server.orchestrator.listAvailability().find((a) => a.agentId === "agy-cli");
+  assert.equal(agy.available, true);
+  assert.ok(startupMs < 3000, `startup took ${startupMs}ms`);
+  const startedAt = Date.now();
+  assert.equal((await get("/api/usage", local)).status, 200);
+  assert.ok(Date.now() - startedAt < 1000);
+});
+
+test("the web client can delete projects, agents and MCP servers", async (t) => {
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (url, init) => realFetch(`http://${local}${url}`, init);
+  t.after(() => (globalThis.fetch = realFetch));
+  const { project } = await api.openProject(path.join(dir, "ws-secret"));
+  assert.equal((await api.deleteProject(project.id)).ok, true);
+  assert.equal((await api.deleteAgent("qwen-cli")).ok, true);
+  assert.deepEqual(await api.removeMcp("missing"), { servers: [] });
+});
