@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { app, BrowserWindow, WebContentsView, clipboard, dialog, ipcMain, shell } from "electron";
+import { app, BrowserWindow, WebContentsView, clipboard, dialog, ipcMain, nativeImage, shell } from "electron";
 import { startHiveServer } from "@hivemind/server";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -76,6 +76,39 @@ ipcMain.handle("hivemind:pick-folder", async () => {
   return res.canceled ? null : res.filePaths[0] ?? null;
 });
 
+const IMAGE_EXT_RE = /\.(png|jpe?g|gif|webp|bmp|ico|svg)$/i;
+
+function buildAttachmentItem(p: string, forcedKind?: "file" | "folder") {
+  const stat = fs.statSync(p);
+  const kind: "file" | "folder" = forcedKind ?? (stat.isDirectory() ? "folder" : "file");
+  const isImage = kind === "file" && IMAGE_EXT_RE.test(p);
+  let previewDataUrl: string | undefined;
+
+  if (isImage) {
+    try {
+      if (/\.svg$/i.test(p) && stat.size < 256 * 1024) {
+        const b64 = fs.readFileSync(p).toString("base64");
+        previewDataUrl = `data:image/svg+xml;base64,${b64}`;
+      } else {
+        const img = nativeImage.createFromPath(p);
+        if (!img.isEmpty()) {
+          previewDataUrl = img.resize({ width: 128 }).toDataURL();
+        }
+      }
+    } catch {
+      // fallback to icon chip
+    }
+  }
+
+  return {
+    path: p,
+    name: path.basename(p) || p,
+    kind,
+    isImage,
+    previewDataUrl,
+  };
+}
+
 ipcMain.handle("hivemind:pick-attachments", async (_event, mode: "file" | "folder") => {
   if (!mainWindow) return [];
   const res = await dialog.showOpenDialog(mainWindow, {
@@ -83,23 +116,22 @@ ipcMain.handle("hivemind:pick-attachments", async (_event, mode: "file" | "folde
     title: mode === "folder" ? "Attach Folder(s)" : "Attach File(s)",
   });
   if (res.canceled) return [];
-  return res.filePaths.map((p) => ({
-    path: p,
-    name: path.basename(p) || p,
-    kind: mode,
-  }));
+  return res.filePaths
+    .map((p) => {
+      try {
+        return buildAttachmentItem(p, mode);
+      } catch {
+        return null;
+      }
+    })
+    .filter(Boolean);
 });
 
 ipcMain.handle("hivemind:inspect-paths", async (_event, paths: string[]) => {
-  const results: Array<{ path: string; name: string; kind: "file" | "folder" }> = [];
+  const results = [];
   for (const p of paths ?? []) {
     try {
-      const stat = fs.statSync(p);
-      results.push({
-        path: p,
-        name: path.basename(p) || p,
-        kind: stat.isDirectory() ? "folder" : "file",
-      });
+      results.push(buildAttachmentItem(p));
     } catch {
       // skip inaccessible path
     }

@@ -13,6 +13,8 @@ export interface AttachmentInfo {
   path: string;
   name: string;
   kind: "file" | "folder";
+  isImage?: boolean;
+  previewDataUrl?: string;
 }
 
 export interface CanonicalEvent {

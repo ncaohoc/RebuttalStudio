@@ -1292,18 +1292,35 @@ export const App: React.FC = () => {
                   </button>
                 </div>
                 {ev.metadata?.attachments && ev.metadata.attachments.length > 0 && (
-                  <div style={{ display: "flex", flexWrap: "wrap", gap: 5, marginBottom: 6 }}>
-                    {ev.metadata.attachments.map((att) => (
-                      <span
-                        key={att.path}
-                        className="usage-chip"
-                        style={{ padding: "2px 7px", fontSize: 10 }}
-                        title={att.path}
-                      >
-                        {att.kind === "folder" ? <FolderOpen size={10} /> : <FileText size={10} />}
-                        <span>{att.name}</span>
-                      </span>
-                    ))}
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 8, alignItems: "center" }}>
+                    {ev.metadata.attachments.map((att) =>
+                      att.previewDataUrl ? (
+                        <img
+                          key={att.path}
+                          src={att.previewDataUrl}
+                          alt={att.name}
+                          title={`${att.name}\n${att.path}`}
+                          style={{
+                            width: 56,
+                            height: 56,
+                            objectFit: "cover",
+                            borderRadius: 8,
+                            border: "1px solid var(--border)",
+                            display: "block",
+                          }}
+                        />
+                      ) : (
+                        <span
+                          key={att.path}
+                          className="usage-chip"
+                          style={{ padding: "2px 7px", fontSize: 10 }}
+                          title={att.path}
+                        >
+                          {att.kind === "folder" ? <FolderOpen size={10} /> : <FileText size={10} />}
+                          <span>{att.name}</span>
+                        </span>
+                      )
+                    )}
                   </div>
                 )}
                 <MarkdownView content={ev.content} />
@@ -1533,26 +1550,70 @@ export const App: React.FC = () => {
             </div>
 
             {attachments.length > 0 && (
-              <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-                {attachments.map((att) => (
-                  <span
-                    key={att.path}
-                    className="usage-chip"
-                    style={{ padding: "3px 8px", fontSize: 11 }}
-                    title={att.path}
-                  >
-                    {att.kind === "folder" ? <FolderOpen size={11} color="var(--cyan)" /> : <FileText size={11} color="var(--amber)" />}
-                    <span>{att.name}</span>
-                    <button
-                      type="button"
-                      style={{ background: "transparent", border: "none", color: "var(--text-2)", cursor: "pointer", padding: 0, display: "inline-flex" }}
-                      onClick={() => setAttachments((prev) => prev.filter((x) => x.path !== att.path))}
-                      title="Remove attachment"
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
+                {attachments.map((att) =>
+                  att.previewDataUrl ? (
+                    <div
+                      key={att.path}
+                      style={{ position: "relative", width: 52, height: 52, flexShrink: 0 }}
+                      title={`${att.name}\n${att.path}`}
                     >
-                      <X size={11} />
-                    </button>
-                  </span>
-                ))}
+                      <img
+                        src={att.previewDataUrl}
+                        alt={att.name}
+                        style={{
+                          width: 52,
+                          height: 52,
+                          objectFit: "cover",
+                          borderRadius: 8,
+                          border: "1px solid var(--border)",
+                          display: "block",
+                        }}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setAttachments((prev) => prev.filter((x) => x.path !== att.path))}
+                        title="Remove attachment"
+                        style={{
+                          position: "absolute",
+                          top: -5,
+                          right: -5,
+                          width: 17,
+                          height: 17,
+                          borderRadius: "50%",
+                          border: "1px solid var(--border)",
+                          background: "var(--bg-1)",
+                          color: "var(--text-0)",
+                          cursor: "pointer",
+                          display: "flex",
+                          alignItems: "center",
+                          justifyContent: "center",
+                          padding: 0,
+                        }}
+                      >
+                        <X size={10} />
+                      </button>
+                    </div>
+                  ) : (
+                    <span
+                      key={att.path}
+                      className="usage-chip"
+                      style={{ padding: "3px 8px", fontSize: 11 }}
+                      title={att.path}
+                    >
+                      {att.kind === "folder" ? <FolderOpen size={11} color="var(--cyan)" /> : <FileText size={11} color="var(--amber)" />}
+                      <span>{att.name}</span>
+                      <button
+                        type="button"
+                        style={{ background: "transparent", border: "none", color: "var(--text-2)", cursor: "pointer", padding: 0, display: "inline-flex" }}
+                        onClick={() => setAttachments((prev) => prev.filter((x) => x.path !== att.path))}
+                        title="Remove attachment"
+                      >
+                        <X size={11} />
+                      </button>
+                    </span>
+                  )
+                )}
               </div>
             )}
 
