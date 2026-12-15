@@ -23,6 +23,7 @@ export interface HiveMindDesktopBridge {
   isDesktop: true;
   pickFolder: () => Promise<string | null>;
   pickAttachments: (mode: "file" | "folder") => Promise<AttachmentInfo[]>;
+  resolveDroppedFiles: (files: File[]) => Promise<AttachmentInfo[]>;
   setGeminiBounds: (bounds: { x: number; y: number; width: number; height: number } | null) => void;
   reloadGemini: () => void;
   pasteToGemini: (text: string) => Promise<void>;

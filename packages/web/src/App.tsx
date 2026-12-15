@@ -121,6 +121,7 @@ export const App: React.FC = () => {
 
   const [composerText, setComposerText] = useState("");
   const [attachments, setAttachments] = useState<AttachmentInfo[]>([]);
+  const [isDraggingOver, setIsDraggingOver] = useState(false);
   const [visibility, setVisibility] = useState<EventVisibility>("shared");
   const [useWorktrees, setUseWorktrees] = useState(false);
   const [transport, setTransport] = useState<DispatchTransport>("auto");
@@ -440,6 +441,40 @@ export const App: React.FC = () => {
       setAttachments([]);
     } catch (err: unknown) {
       notify(`Send failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  };
+
+  const handleComposerDrop = async (e: React.DragEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setIsDraggingOver(false);
+    const files = Array.from(e.dataTransfer.files);
+    if (files.length === 0) return;
+
+    let resolved: AttachmentInfo[] = [];
+    if (window.hivemindDesktop?.resolveDroppedFiles) {
+      resolved = await window.hivemindDesktop.resolveDroppedFiles(files);
+    } else {
+      for (const f of files) {
+        const legacyPath = (f as File & { path?: string }).path;
+        if (legacyPath) {
+          resolved.push({
+            path: legacyPath,
+            name: f.name || legacyPath,
+            kind: f.type === "" && f.size === 0 ? "folder" : "file",
+          });
+        }
+      }
+    }
+
+    if (resolved.length > 0) {
+      setAttachments((prev) => {
+        const seen = new Set(prev.map((x) => x.path));
+        return [...prev, ...resolved.filter((d) => !seen.has(d.path))];
+      });
+      notify(`Attached ${resolved.length} item(s).`);
+    } else {
+      notify("Drag-and-drop requires HiveMindStudio Desktop (Electron) or use the File/Folder buttons.");
     }
   };
 
@@ -1357,8 +1392,34 @@ export const App: React.FC = () => {
             </div>
           )}
 
-          {/* Composer */}
-          <div className="composer">
+          {/* Composer (supports drag & drop of files and folders anywhere on the composer) */}
+          <div
+            className="composer"
+            style={
+              isDraggingOver
+                ? {
+                    outline: "2px dashed var(--cyan)",
+                    outlineOffset: -4,
+                    background: "rgba(56, 189, 248, 0.08)",
+                  }
+                : undefined
+            }
+            onDragEnter={(e) => {
+              e.preventDefault();
+              setIsDraggingOver(true);
+            }}
+            onDragOver={(e) => {
+              e.preventDefault();
+              e.dataTransfer.dropEffect = "copy";
+              if (!isDraggingOver) setIsDraggingOver(true);
+            }}
+            onDragLeave={(e) => {
+              if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                setIsDraggingOver(false);
+              }
+            }}
+            onDrop={(e) => void handleComposerDrop(e)}
+          >
             <div className="composer-bar">
               <div className="mention-chips">
                 {readyAgents.map((a) => (
@@ -1495,30 +1556,21 @@ export const App: React.FC = () => {
               </div>
             )}
 
-            <div
-              className="composer-input-row"
-              onDragOver={(e) => e.preventDefault()}
-              onDrop={(e) => {
-                e.preventDefault();
-                const dropped: AttachmentInfo[] = [];
-                for (const file of Array.from(e.dataTransfer.files)) {
-                  const fullPath = (file as File & { path?: string }).path;
-                  if (fullPath) {
-                    dropped.push({
-                      path: fullPath,
-                      name: file.name || fullPath,
-                      kind: file.type === "" && file.size === 0 ? "folder" : "file",
-                    });
-                  }
-                }
-                if (dropped.length > 0) {
-                  setAttachments((prev) => {
-                    const seen = new Set(prev.map((x) => x.path));
-                    return [...prev, ...dropped.filter((d) => !seen.has(d.path))];
-                  });
-                }
-              }}
-            >
+            {isDraggingOver && (
+              <div
+                style={{
+                  fontSize: 12,
+                  color: "var(--cyan)",
+                  fontWeight: 600,
+                  textAlign: "center",
+                  padding: "4px 0",
+                }}
+              >
+                Drop files or folders here to attach
+              </div>
+            )}
+
+            <div className="composer-input-row">
               <textarea
                 value={composerText}
                 onChange={(e) => setComposerText(e.target.value)}

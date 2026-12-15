@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { app, BrowserWindow, WebContentsView, clipboard, dialog, ipcMain, shell } from "electron";
@@ -87,6 +88,23 @@ ipcMain.handle("hivemind:pick-attachments", async (_event, mode: "file" | "folde
     name: path.basename(p) || p,
     kind: mode,
   }));
+});
+
+ipcMain.handle("hivemind:inspect-paths", async (_event, paths: string[]) => {
+  const results: Array<{ path: string; name: string; kind: "file" | "folder" }> = [];
+  for (const p of paths ?? []) {
+    try {
+      const stat = fs.statSync(p);
+      results.push({
+        path: p,
+        name: path.basename(p) || p,
+        kind: stat.isDirectory() ? "folder" : "file",
+      });
+    } catch {
+      // skip inaccessible path
+    }
+  }
+  return results;
 });
 
 ipcMain.on(
