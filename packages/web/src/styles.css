@@ -246,33 +246,44 @@ html, body, #root {
 
 .driver-toggle {
   display: inline-flex;
+  align-items: center;
   background: var(--bg-0);
   border: 1px solid var(--border);
-  border-radius: 5px;
-  overflow: hidden;
+  border-radius: 999px;
+  padding: 2px;
+  gap: 2px;
   flex-shrink: 0;
 }
 
 .driver-toggle button {
   background: transparent;
   border: none;
+  border-radius: 999px;
   color: var(--text-2);
-  font-size: 9px;
-  font-weight: 700;
-  padding: 2px 5px;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 3px 9px;
   cursor: pointer;
-  text-transform: uppercase;
-  letter-spacing: 0.03em;
+  letter-spacing: 0.01em;
+  transition: background 0.16s ease, color 0.16s ease;
+  white-space: nowrap;
+}
+
+.driver-toggle button:hover {
+  color: var(--text-0);
+  background: rgba(148, 163, 184, 0.12);
 }
 
 .driver-toggle button.active-cli {
-  background: rgba(245, 158, 11, 0.24);
+  background: rgba(245, 158, 11, 0.22);
   color: #fbbf24;
+  box-shadow: inset 0 0 0 1px rgba(245, 158, 11, 0.35);
 }
 
 .driver-toggle button.active-mcp {
-  background: rgba(56, 189, 248, 0.24);
-  color: #7dd3fc;
+  background: rgba(56, 189, 248, 0.22);
+  color: #38bdf8;
+  box-shadow: inset 0 0 0 1px rgba(56, 189, 248, 0.35);
 }
 
 .badge-private {
