@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import type { UsageSample } from "@hivemind/shared";
+import { resolveCliExecutable } from "./agentDoctor.js";
 import type { CliRunContext, DriverResult } from "./types.js";
 
 function buildCliInvocation(ctx: CliRunContext): { command: string; args: string[]; useStdin: boolean } {
@@ -49,13 +50,16 @@ function buildCliInvocation(ctx: CliRunContext): { command: string; args: string
 }
 
 export async function runCliAgent(ctx: CliRunContext): Promise<DriverResult> {
-  const { command, args, useStdin } = buildCliInvocation(ctx);
+  const { command: rawCommand, args, useStdin } = buildCliInvocation(ctx);
   const preset = ctx.agent.cliPreset ?? "custom";
+  const resolved = await resolveCliExecutable(rawCommand, ctx.agent.cliPreset);
+  const command = resolved ?? rawCommand;
+  const isExe = process.platform === "win32" && /\.exe$/i.test(command);
 
   return new Promise<DriverResult>((resolve, reject) => {
     const child = spawn(command, args, {
       cwd: ctx.workspacePath,
-      shell: process.platform === "win32",
+      shell: process.platform === "win32" && !isExe,
       env: { ...process.env },
     });
 
