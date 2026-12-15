@@ -1,94 +1,60 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
   <defs>
-    <radialGradient id="bgAura" cx="50%" cy="50%" r="52%">
-      <stop offset="0%" stop-color="#1E293B" />
-      <stop offset="65%" stop-color="#0B1120" />
-      <stop offset="100%" stop-color="#060912" />
+    <linearGradient id="bg" x1="0" y1="0" x2="64" y2="64" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#111827" />
+      <stop offset="100%" stop-color="#070A12" />
+    </linearGradient>
+    <linearGradient id="gold" x1="20" y1="16" x2="44" y2="48" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FDE68A" />
+      <stop offset="55%" stop-color="#F59E0B" />
+      <stop offset="100%" stop-color="#D97706" />
+    </linearGradient>
+    <radialGradient id="glow" cx="50%" cy="50%" r="45%">
+      <stop offset="0%" stop-color="#F59E0B" stop-opacity="0.28" />
+      <stop offset="100%" stop-color="#F59E0B" stop-opacity="0" />
     </radialGradient>
-    <radialGradient id="coreGlow" cx="50%" cy="50%" r="50%">
-      <stop offset="0%" stop-color="#FEF08A" stop-opacity="0.95" />
-      <stop offset="45%" stop-color="#38BDF8" stop-opacity="0.45" />
-      <stop offset="100%" stop-color="#A855F7" stop-opacity="0" />
-    </radialGradient>
-    <linearGradient id="brainLeft" x1="10" y1="12" x2="32" y2="52" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#F59E0B" />
-      <stop offset="55%" stop-color="#10B981" />
-      <stop offset="100%" stop-color="#38BDF8" />
-    </linearGradient>
-    <linearGradient id="brainRight" x1="54" y1="12" x2="32" y2="52" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#EC4899" />
-      <stop offset="55%" stop-color="#A855F7" />
-      <stop offset="100%" stop-color="#38BDF8" />
-    </linearGradient>
-    <linearGradient id="sparkGrad" x1="26" y1="22" x2="38" y2="42" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#FEF08A" />
-      <stop offset="50%" stop-color="#38BDF8" />
-      <stop offset="100%" stop-color="#EC4899" />
-    </linearGradient>
   </defs>
 
-  <!-- Rounded dark app icon frame -->
-  <rect width="64" height="64" rx="15" fill="url(#bgAura)" />
-  <rect x="1" y="1" width="62" height="62" rx="14" stroke="#1E293B" stroke-width="1.2" />
+  <!-- Minimal dark rounded icon -->
+  <rect width="64" height="64" rx="15" fill="url(#bg)" />
+  <rect x="0.75" y="0.75" width="62.5" height="62.5" rx="14.25" stroke="#1F2937" stroke-width="1.5" />
 
-  <!-- Subtle emergent intelligence aura behind the brain -->
-  <circle cx="32" cy="32" r="20" fill="url(#coreGlow)" />
+  <!-- Soft amber ambient glow -->
+  <circle cx="32" cy="32" r="22" fill="url(#glow)" />
 
-  <!-- Outer stylized Brain Silhouette (Left & Right Hemispheres) -->
-  <path
-    d="M30 13 C23 12 16.5 15.5 14 21.5 C10.5 23.5 9.5 29 11.5 34 C10.5 39 13 45.5 18.5 47.5 C21 51.5 26.5 52.5 30 49.5"
-    stroke="url(#brainLeft)"
-    stroke-width="2"
-    stroke-linecap="round"
-    fill="none"
-    opacity="0.85"
-  />
-  <path
-    d="M34 13 C41 12 47.5 15.5 50 21.5 C53.5 23.5 54.5 29 52.5 34 C53.5 39 51 45.5 45.5 47.5 C43 51.5 37.5 52.5 34 49.5"
-    stroke="url(#brainRight)"
-    stroke-width="2"
-    stroke-linecap="round"
-    fill="none"
-    opacity="0.85"
-  />
-
-  <!-- 6 Hexagonal Swarm Cells forming the Left & Right Brain Hemispheres -->
-  <!-- Left Top (Amber - Claude) -->
-  <polygon points="23,16 28,19 28,25 23,28 18,25 18,19" stroke="#F59E0B" stroke-width="1.5" fill="#F59E0B" fill-opacity="0.16" />
-  <!-- Left Mid (Emerald - Codex) -->
-  <polygon points="18,26 23,29 23,35 18,38 13,35 13,29" stroke="#10B981" stroke-width="1.5" fill="#10B981" fill-opacity="0.16" />
-  <!-- Left Bottom (Cyan - Gemini) -->
-  <polygon points="23,36 28,39 28,45 23,48 18,45 18,39" stroke="#38BDF8" stroke-width="1.5" fill="#38BDF8" fill-opacity="0.16" />
-
-  <!-- Right Top (Pink - Antigravity) -->
-  <polygon points="41,16 46,19 46,25 41,28 36,25 36,19" stroke="#EC4899" stroke-width="1.5" fill="#EC4899" fill-opacity="0.16" />
-  <!-- Right Mid (Violet - Qwen) -->
-  <polygon points="46,26 51,29 51,35 46,38 41,35 41,29" stroke="#A855F7" stroke-width="1.5" fill="#A855F7" fill-opacity="0.16" />
-  <!-- Right Bottom (Sky Blue - Collective) -->
-  <polygon points="41,36 46,39 46,45 41,48 36,45 36,39" stroke="#38BDF8" stroke-width="1.5" fill="#38BDF8" fill-opacity="0.16" />
-
-  <!-- Neural Synapse Pathways converging into the Collective Core -->
-  <g stroke-width="1.35" stroke-linecap="round" opacity="0.9">
-    <line x1="23" y1="22" x2="32" y2="32" stroke="#F59E0B" />
-    <line x1="18" y1="32" x2="32" y2="32" stroke="#10B981" />
-    <line x1="23" y1="42" x2="32" y2="32" stroke="#38BDF8" />
-    <line x1="41" y1="22" x2="32" y2="32" stroke="#EC4899" />
-    <line x1="46" y1="32" x2="32" y2="32" stroke="#A855F7" />
-    <line x1="41" y1="42" x2="32" y2="32" stroke="#38BDF8" />
+  <!-- Minimalist Dual-Hemisphere Brain made of 6 clean Hexagonal Hive Cells -->
+  <g stroke="#64748B" stroke-width="1.5" fill="#1E293B" fill-opacity="0.45" stroke-linejoin="round">
+    <!-- Left hemisphere -->
+    <polygon points="24,14 30,17.5 30,24.5 24,28 18,24.5 18,17.5" />
+    <polygon points="18,25 24,28.5 24,35.5 18,39 12,35.5 12,28.5" />
+    <polygon points="24,36 30,39.5 30,46.5 24,50 18,46.5 18,39.5" />
+    <!-- Right hemisphere -->
+    <polygon points="40,14 46,17.5 46,24.5 40,28 34,24.5 34,17.5" />
+    <polygon points="46,25 52,28.5 52,35.5 46,39 40,35.5 40,28.5" />
+    <polygon points="40,36 46,39.5 46,46.5 40,50 34,46.5 34,39.5" />
   </g>
 
-  <!-- Swarm Agent Nodes inside each Hex Cell -->
-  <circle cx="23" cy="22" r="2" fill="#FBBF24" />
-  <circle cx="18" cy="32" r="2" fill="#34D399" />
-  <circle cx="23" cy="42" r="2" fill="#38BDF8" />
-  <circle cx="41" cy="22" r="2" fill="#F472B6" />
-  <circle cx="46" cy="32" r="2" fill="#C084FC" />
-  <circle cx="41" cy="42" r="2" fill="#38BDF8" />
+  <!-- Clean neural links from hemisphere nodes to the collective core -->
+  <g stroke="url(#gold)" stroke-width="1.25" stroke-linecap="round" opacity="0.65">
+    <line x1="24" y1="21" x2="32" y2="32" />
+    <line x1="18" y1="32" x2="32" y2="32" />
+    <line x1="24" y1="43" x2="32" y2="32" />
+    <line x1="40" y1="21" x2="32" y2="32" />
+    <line x1="46" y1="32" x2="32" y2="32" />
+    <line x1="40" y1="43" x2="32" y2="32" />
+  </g>
 
-  <!-- Central HiveMind Emergent Intelligence Core (Hex + 4-Point Spark) -->
-  <polygon points="32,24 38.5,28 38.5,36 32,40 25.5,36 25.5,28" fill="#090D16" stroke="url(#sparkGrad)" stroke-width="1.8" />
-  <path
-    d="M32 26.5 L33.4 30.6 L37.5 32 L33.4 33.4 L32 37.5 L30.6 33.4 L26.5 32 L30.6 30.6 Z"
-    fill="url(#sparkGrad)"
-  />
+  <!-- Subtle node dots -->
+  <g fill="#CBD5E1">
+    <circle cx="24" cy="21" r="1.6" />
+    <circle cx="18" cy="32" r="1.6" />
+    <circle cx="24" cy="43" r="1.6" />
+    <circle cx="40" cy="21" r="1.6" />
+    <circle cx="46" cy="32" r="1.6" />
+    <circle cx="40" cy="43" r="1.6" />
+  </g>
+
+  <!-- Central HiveMind Core (Golden Hex + Crisp Spark) -->
+  <polygon points="32,23.5 39.2,27.75 39.2,36.25 32,40.5 24.8,36.25 24.8,27.75" fill="#0B101D" stroke="url(#gold)" stroke-width="1.8" stroke-linejoin="round" />
+  <path d="M32 26.8 L33.3 30.7 L37.2 32 L33.3 33.3 L32 37.2 L30.7 33.3 L26.8 32 L30.7 30.7 Z" fill="url(#gold)" />
 </svg>
