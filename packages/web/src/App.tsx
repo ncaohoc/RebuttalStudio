@@ -802,7 +802,7 @@ export const App: React.FC = () => {
       <header className="topbar">
         <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
           <div className="brand">
-            <img src="/logo.svg" alt="HiveMindStudio" width={24} height={24} />
+            <img src="/logo.png" alt="HiveMindStudio" width={26} height={26} />
             <span>HiveMindStudio</span>
           </div>
           <div className="driver-toggle">
@@ -1282,7 +1282,7 @@ export const App: React.FC = () => {
           <div className="thread-scroll">
             {events.length === 0 && (
               <div style={{ textAlign: "center", marginTop: 48, color: "var(--text-2)" }}>
-                <img src="/logo.svg" alt="" width={44} height={44} style={{ marginBottom: 10 }} />
+                <img src="/logo.png" alt="" width={56} height={56} style={{ marginBottom: 10 }} />
                 <h3 style={{ margin: "0 0 6px", color: "var(--text-0)" }}>HiveMindStudio Shared Blackboard</h3>
                 <p style={{ margin: 0, fontSize: 12 }}>
                   Tag enabled agents (<code>@agy</code>, <code>@claude</code>, <code>@codex</code>,{" "}
