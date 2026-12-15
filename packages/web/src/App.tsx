@@ -627,7 +627,11 @@ export const App: React.FC = () => {
             <img src="/logo.svg" alt="HiveMindStudio" width={24} height={24} />
             <span>HiveMindStudio</span>
           </div>
-          <button className="workspace-pill" onClick={handleChangeWorkspace} title="Change workspace folder">
+          <button
+            className="workspace-pill"
+            onClick={handleChangeWorkspace}
+            title="Mở hoặc chuyển sang một thư mục Project khác"
+          >
             <FolderOpen size={13} color="#38bdf8" />
             <span>{activeSession?.workspacePath ?? "."}</span>
           </button>
@@ -671,6 +675,7 @@ export const App: React.FC = () => {
               setShowRightPanel((v) => !v);
               setRightTab("gemini");
             }}
+            title="Ẩn hoặc hiện bảng công cụ bên phải (Gemini Web, Usage, MCP, Git, Context)"
           >
             <Globe size={13} />
             <span>{showRightPanel ? "Hide Panel" : "Gemini Web"}</span>
@@ -698,7 +703,11 @@ export const App: React.FC = () => {
           <div className="sidebar-section">
             <div className="section-header">
               <span>Projects ({projects.length})</span>
-              <button className="btn btn-sm" onClick={handleOpenProject} title="Open a project folder">
+              <button
+                className="btn btn-sm"
+                onClick={handleOpenProject}
+                title="Mở thêm một thư mục dự án (Project) mới"
+              >
                 <Plus size={11} /> Open
               </button>
             </div>
@@ -739,7 +748,11 @@ export const App: React.FC = () => {
           <div className="sidebar-section">
             <div className="section-header">
               <span>Threads</span>
-              <button className="btn btn-sm" onClick={handleNewSession}>
+              <button
+                className="btn btn-sm"
+                onClick={handleNewSession}
+                title="Tạo luồng hội thoại (Thread) mới trong Project đang chọn"
+              >
                 <Plus size={11} /> New
               </button>
             </div>
@@ -767,11 +780,15 @@ export const App: React.FC = () => {
                   className="btn btn-sm"
                   onClick={handleRescanAgents}
                   disabled={rescanning}
-                  title="Re-detect installed CLIs and API keys"
+                  title="Quét lại các CLI đã cài trên máy và kiểm tra API Key"
                 >
                   <RefreshCw size={10} /> {rescanning ? "..." : "Scan"}
                 </button>
-                <button className="btn btn-sm" onClick={() => setEditingAgent("new")}>
+                <button
+                  className="btn btn-sm"
+                  onClick={() => setEditingAgent("new")}
+                  title="Thêm một Agent mới (CLI, MCP hoặc LLM API)"
+                >
                   <Plus size={11} />
                 </button>
               </div>
@@ -812,11 +829,12 @@ export const App: React.FC = () => {
                       {agent.driver === "api" ? (
                         <span className="badge badge-api">api</span>
                       ) : (
-                        <div className="driver-toggle" title="Toggle calling this agent via CLI or MCP">
+                        <div className="driver-toggle" title="Chuyển chế độ gọi agent này qua CLI hoặc qua MCP">
                           <button
                             type="button"
                             className={agent.driver === "cli" ? "active-cli" : ""}
                             onClick={() => void handleSwitchAgentDriver(agent, "cli")}
+                            title="Gọi agent này trực tiếp qua CLI cài trên máy"
                           >
                             CLI
                           </button>
@@ -824,6 +842,7 @@ export const App: React.FC = () => {
                             type="button"
                             className={agent.driver === "mcp" ? "active-mcp" : ""}
                             onClick={() => void handleSwitchAgentDriver(agent, "mcp")}
+                            title="Gọi agent này thông qua MCP Server đã kết nối"
                           >
                             MCP
                           </button>
@@ -843,8 +862,8 @@ export const App: React.FC = () => {
                         onClick={() => void handleToggleManager(agent)}
                         title={
                           isProjManager
-                            ? `Manager for "${activeProject?.name ?? "project"}" (click to clear)`
-                            : `Set as Manager for "${activeProject?.name ?? "project"}"`
+                            ? `Đang là Manager của "${activeProject?.name ?? "project"}" (bấm để tắt cờ Manager)`
+                            : `Đặt làm Manager cho "${activeProject?.name ?? "project"}": nhận yêu cầu trước rồi chia việc cho các agent khác để tiết kiệm token`
                         }
                       >
                         <Crown size={11} color={isProjManager ? "#fbbf24" : "#64748b"} />
@@ -856,15 +875,15 @@ export const App: React.FC = () => {
                         onChange={() => handleToggleAgent(agent)}
                         title={
                           isAvailable
-                            ? "Enable / Disable agent"
-                            : `Disabled: ${avail?.reason ?? "Not installed"}`
+                            ? "Bật hoặc tắt agent này trong nhóm làm việc"
+                            : `Đang khóa: ${avail?.reason ?? "Chưa cài CLI hoặc thiếu API Key"}`
                         }
                       />
                       <button
                         className="btn btn-sm"
                         style={{ padding: "2px 4px" }}
                         onClick={() => setEditingAgent(agent)}
-                        title="Configure role flag, model, effort, API key & quota"
+                        title="Cài đặt Role Flag theo Project, Model, Effort, API Key và mốc Quota"
                       >
                         <Settings size={11} />
                       </button>
@@ -921,6 +940,7 @@ export const App: React.FC = () => {
                       style={{ marginTop: 6, width: "100%", justifyContent: "center" }}
                       disabled={installingAgentId !== null}
                       onClick={() => void handleInstallAgentCli(agent)}
+                      title={`Tự động cài đặt ${agent.name} CLI chính chủ qua npm`}
                     >
                       <Download size={11} />
                       <span>{installingAgentId === agent.id ? "Installing CLI..." : "Install CLI"}</span>
@@ -1014,6 +1034,11 @@ export const App: React.FC = () => {
                     className="btn btn-sm"
                     onClick={() =>
                       api.setEventVisibility(ev.seqId, ev.visibility === "private" ? "shared" : "private")
+                    }
+                    title={
+                      ev.visibility === "private"
+                        ? "Chia sẻ tin nhắn này vào Shared Context để mọi agent khác đọc được"
+                        : "Chuyển sang Private (ẩn khỏi các agent khác để không tốn token đọc lại)"
                     }
                   >
                     {ev.visibility === "private" ? <Share2 size={11} /> : <EyeOff size={11} />}
@@ -1111,6 +1136,7 @@ export const App: React.FC = () => {
                     key={a.id}
                     className="btn btn-sm"
                     onClick={() => setComposerText((t) => `${t}${t && !t.endsWith(" ") ? " " : ""}@${a.handle} `)}
+                    title={`Chèn @${a.handle} để gọi đích danh ${a.name}`}
                   >
                     @{a.handle}
                   </button>
@@ -1119,6 +1145,7 @@ export const App: React.FC = () => {
                   <button
                     className="btn btn-sm"
                     onClick={() => setComposerText((t) => `${t}${t && !t.endsWith(" ") ? " " : ""}@all `)}
+                    title="Gọi tất cả các agent đang bật cùng lúc"
                   >
                     @all
                   </button>
@@ -1126,12 +1153,13 @@ export const App: React.FC = () => {
               </div>
 
               <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-                <div className="driver-toggle" style={{ height: 24, alignItems: "center" }} title="Quick dispatch override: Per-Agent (Auto), CLI, or MCP">
+                <div className="driver-toggle" style={{ height: 24, alignItems: "center" }} title="Chọn phương thức gọi agent cho lượt gửi này">
                   <button
                     type="button"
                     className={transport === "auto" ? "active-cli" : ""}
                     style={{ fontSize: 10, padding: "4px 7px" }}
                     onClick={() => setTransport("auto")}
+                    title="Auto: gọi theo phương thức riêng đã chọn trên từng thẻ Agent"
                   >
                     Auto
                   </button>
@@ -1140,6 +1168,7 @@ export const App: React.FC = () => {
                     className={transport === "cli" ? "active-cli" : ""}
                     style={{ fontSize: 10, padding: "4px 7px" }}
                     onClick={() => setTransport("cli")}
+                    title="CLI: ép gọi lượt này thông qua CLI trên máy"
                   >
                     CLI
                   </button>
@@ -1148,6 +1177,7 @@ export const App: React.FC = () => {
                     className={transport === "mcp" ? "active-mcp" : ""}
                     style={{ fontSize: 10, padding: "4px 7px" }}
                     onClick={() => setTransport("mcp")}
+                    title="MCP: ép gọi lượt này thông qua MCP Server đã kết nối"
                   >
                     MCP
                   </button>
@@ -1159,7 +1189,7 @@ export const App: React.FC = () => {
                     await api.setApprovalPolicy(next);
                     setApprovalPolicy(next);
                   }}
-                  title="Approval policy for write_file, run_command, and MCP tools"
+                  title="Chính sách duyệt lệnh cho API agent: Ask = hỏi duyệt trước khi ghi file/chạy lệnh; Auto = tự động cho phép"
                 >
                   <ShieldAlert size={11} />
                   <span>Gate: {approvalPolicy === "ask" ? "Ask" : "Auto"}</span>
@@ -1167,7 +1197,7 @@ export const App: React.FC = () => {
                 <button
                   className={`btn btn-sm ${useWorktrees ? "btn-cyan" : ""}`}
                   onClick={() => setUseWorktrees((v) => !v)}
-                  title="Isolate parallel agents in separate Git Worktrees"
+                  title="Bật Git Worktree cô lập: khi nhiều agent chạy song song, mỗi agent làm trên 1 nhánh worktree riêng để không đụng file nhau"
                 >
                   <GitBranch size={11} />
                   <span>Worktrees: {useWorktrees ? "On" : "Off"}</span>
@@ -1175,14 +1205,23 @@ export const App: React.FC = () => {
                 <button
                   className={`btn btn-sm ${visibility === "private" ? "btn-cyan" : ""}`}
                   onClick={() => setVisibility((v) => (v === "shared" ? "private" : "shared"))}
+                  title="Shared: lưu vào bộ nhớ chung cho mọi agent; Private: chỉ agent được hỏi thấy (0 rò rỉ token sang agent khác)"
                 >
                   {visibility === "private" ? <EyeOff size={11} /> : <Eye size={11} />}
                   <span>{visibility === "private" ? "Private" : "Shared"}</span>
                 </button>
-                <button className="btn btn-sm" onClick={handleCompact} title="Compact older events into checkpoint">
+                <button
+                  className="btn btn-sm"
+                  onClick={handleCompact}
+                  title="Nén lịch sử hội thoại cũ thành 1 Checkpoint tóm tắt để giảm token cho các lượt sau"
+                >
                   <Minimize2 size={11} /> Compact
                 </button>
-                <button className="btn btn-sm btn-cyan" onClick={handleSendContextToGemini}>
+                <button
+                  className="btn btn-sm btn-cyan"
+                  onClick={handleSendContextToGemini}
+                  title="Gom ngữ cảnh hiện tại vào clipboard và mở Gemini Web để hỏi kỹ thuật miễn phí (0 token)"
+                >
                   <Sparkles size={11} /> Gemini Web
                 </button>
               </div>
@@ -1200,7 +1239,12 @@ export const App: React.FC = () => {
                 }}
                 placeholder="Ask an available agent, or run parallel scopes: @claude [src/api/**] task A @codex [src/ui/**] task B"
               />
-              <button className="btn btn-primary" style={{ height: 42, padding: "0 16px" }} onClick={handleSend}>
+              <button
+                className="btn btn-primary"
+                style={{ height: 42, padding: "0 16px" }}
+                onClick={handleSend}
+                title="Gửi yêu cầu (Enter để gửi, Shift+Enter để xuống dòng)"
+              >
                 <Send size={14} /> Send
               </button>
               {Object.values(lanes).some((l) => !l.error) && (
@@ -1208,7 +1252,7 @@ export const App: React.FC = () => {
                   className="btn"
                   style={{ height: 42, borderColor: "#f43f5e", color: "#fb7185" }}
                   onClick={() => void handleStopRuns()}
-                  title="Stop all running agents"
+                  title="Dừng ngay tất cả các agent đang chạy"
                 >
                   <Square size={13} /> Stop
                 </button>
@@ -1224,18 +1268,21 @@ export const App: React.FC = () => {
               <button
                 className={`panel-tab ${rightTab === "gemini" ? "active" : ""}`}
                 onClick={() => setRightTab("gemini")}
+                title="Gemini Web nhúng trực tiếp — hỏi kỹ thuật miễn phí, không tốn token agent khác"
               >
                 <Globe size={12} /> Gemini
               </button>
               <button
                 className={`panel-tab ${rightTab === "usage" ? "active" : ""}`}
                 onClick={() => setRightTab("usage")}
+                title="Xem gói đăng ký, lượng dùng 5h/tuần, thời gian reset và chi phí từng agent"
               >
                 <Activity size={12} /> Usage
               </button>
               <button
                 className={`panel-tab ${rightTab === "mcp" ? "active" : ""}`}
                 onClick={() => setRightTab("mcp")}
+                title="Quản lý Shared MCP Host — kết nối MCP Server dùng chung cho các agent"
               >
                 <Plug size={12} /> MCP ({mcpServers.filter((s) => s.connected).length})
               </button>
@@ -1245,6 +1292,7 @@ export const App: React.FC = () => {
                   setRightTab("git");
                   void refreshWorktrees();
                 }}
+                title="Quản lý Git Worktree song song, xem Diff và Merge 1-click"
               >
                 <GitBranch size={12} /> Git ({worktrees.length})
               </button>
@@ -1254,6 +1302,7 @@ export const App: React.FC = () => {
                   setRightTab("context");
                   if (inspectAgentId) void handleInspectContext(inspectAgentId);
                 }}
+                title="Context Inspector — xem trước chính xác prompt sẽ gửi cho từng agent"
               >
                 <Code2 size={12} /> Ctx
               </button>
