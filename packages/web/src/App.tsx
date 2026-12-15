@@ -1,10 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
+  Bot,
   Check,
+  ChevronDown,
+  ChevronRight,
   Code2,
-  Crown,
-  Download,
   Eye,
   EyeOff,
   FolderOpen,
@@ -17,13 +18,13 @@ import {
   Plus,
   RefreshCw,
   Send,
-  Settings,
   Share2,
   ShieldAlert,
   Sparkles,
   Square,
   Sun,
   Trash2,
+  Users,
   Wrench,
   X,
 } from "lucide-react";
@@ -50,7 +51,9 @@ import type {
 } from "@hivemind/shared";
 import { api, createWsUrl } from "./api";
 import { AgentModal } from "./components/AgentModal";
+import { AgentRosterPage } from "./components/AgentRosterPage";
 import { MarkdownView } from "./components/MarkdownView";
+import { ProjectRolesTab } from "./components/ProjectRolesTab";
 
 function formatResetCountdown(resetsAt: string | undefined, nowMs: number): string {
   if (!resetsAt) return "";
@@ -83,10 +86,14 @@ type RightTab = "gemini" | "usage" | "mcp" | "git" | "context";
 export const App: React.FC = () => {
   const [projects, setProjects] = useState<ProjectInfo[]>([]);
   const [activeProjectId, setActiveProjectId] = useState<string>("");
+  const [expandedProjects, setExpandedProjects] = useState<Record<string, boolean>>({});
+  const [sessionsByProject, setSessionsByProject] = useState<Record<string, SessionInfo[]>>({});
   const [projectRoles, setProjectRoles] = useState<Record<string, ProjectAgentRole>>({});
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [sessions, setSessions] = useState<SessionInfo[]>([]);
   const [activeSessionId, setActiveSessionId] = useState<string>("");
+  const [mainView, setMainView] = useState<"workspace" | "roster">("workspace");
+  const [workspaceSubTab, setWorkspaceSubTab] = useState<"chat" | "roles">("chat");
   const [events, setEvents] = useState<CanonicalEvent[]>([]);
   const [agents, setAgents] = useState<AgentConfig[]>([]);
   const [agentStates, setAgentStates] = useState<Record<string, AgentRuntimeState>>({});
@@ -206,16 +213,25 @@ export const App: React.FC = () => {
       setProjects(projList);
       const firstProj = projList[0];
       setActiveProjectId(firstProj.id);
+      setExpandedProjects({ [firstProj.id]: true });
 
-      const { sessions: sList } = await api.listSessions(firstProj.id);
-      if (sList.length === 0) {
-        const created = await api.createSession("Main Thread", firstProj.path, firstProj.id);
-        setSessions([created.session]);
-        setActiveSessionId(created.session.id);
-      } else {
-        setSessions(sList);
-        setActiveSessionId(sList[0].id);
+      const allSessionsMap: Record<string, SessionInfo[]> = {};
+      await Promise.all(
+        projList.map(async (p) => {
+          const { sessions: list } = await api.listSessions(p.id);
+          allSessionsMap[p.id] = list;
+        })
+      );
+
+      let firstSessions = allSessionsMap[firstProj.id] ?? [];
+      if (firstSessions.length === 0) {
+        const created = await api.createSession("Session 1", firstProj.path, firstProj.id);
+        firstSessions = [created.session];
+        allSessionsMap[firstProj.id] = firstSessions;
       }
+      setSessionsByProject(allSessionsMap);
+      setSessions(firstSessions);
+      setActiveSessionId(firstSessions[0].id);
 
       setAgents(aList);
       if (aList[0]) setInspectAgentId(aList[0].id);
@@ -351,7 +367,13 @@ export const App: React.FC = () => {
   useEffect(() => {
     if (!isDesktop || !window.hivemindDesktop) return;
     const updateBounds = () => {
-      if (!showRightPanel || rightTab !== "gemini" || editingAgent !== null || !geminiHostRef.current) {
+      if (
+        mainView !== "workspace" ||
+        !showRightPanel ||
+        rightTab !== "gemini" ||
+        editingAgent !== null ||
+        !geminiHostRef.current
+      ) {
         window.hivemindDesktop?.setGeminiBounds(null);
         return;
       }
@@ -372,7 +394,7 @@ export const App: React.FC = () => {
       window.removeEventListener("resize", updateBounds);
       window.hivemindDesktop?.setGeminiBounds(null);
     };
-  }, [isDesktop, showRightPanel, rightTab, editingAgent]);
+  }, [isDesktop, mainView, showRightPanel, rightTab, editingAgent]);
 
   const handleSend = async () => {
     if (!composerText.trim() || !activeSessionId) return;
@@ -482,17 +504,35 @@ export const App: React.FC = () => {
     setUsageSummaries(summaries);
   };
 
-  const handleSelectProject = async (project: ProjectInfo) => {
+  const handleSelectProject = async (project: ProjectInfo, targetSessionId?: string) => {
     setActiveProjectId(project.id);
+    setExpandedProjects((prev) => ({ ...prev, [project.id]: true }));
     const { sessions: sList } = await api.listSessions(project.id);
-    if (sList.length === 0) {
-      const created = await api.createSession("Main Thread", project.path, project.id);
-      setSessions([created.session]);
-      setActiveSessionId(created.session.id);
-    } else {
-      setSessions(sList);
-      setActiveSessionId(sList[0].id);
+    let list = sList;
+    if (list.length === 0) {
+      const created = await api.createSession("Session 1", project.path, project.id);
+      list = [created.session];
     }
+    setSessionsByProject((prev) => ({ ...prev, [project.id]: list }));
+    setSessions(list);
+    setActiveSessionId(targetSessionId ?? list[0].id);
+    setMainView("workspace");
+  };
+
+  const handleNewSessionInProject = async (project: ProjectInfo) => {
+    const existing = sessionsByProject[project.id] ?? [];
+    const { session } = await api.createSession(`Session ${existing.length + 1}`, project.path, project.id);
+    const updatedList = [session, ...existing];
+    setSessionsByProject((prev) => ({ ...prev, [project.id]: updatedList }));
+    setActiveProjectId(project.id);
+    setExpandedProjects((prev) => ({ ...prev, [project.id]: true }));
+    setSessions(updatedList);
+    setActiveSessionId(session.id);
+    setEvents([]);
+    setMainView("workspace");
+    setWorkspaceSubTab("chat");
+    const { projects: pList } = await api.listProjects();
+    setProjects(pList);
   };
 
   const handleOpenProject = async () => {
@@ -630,10 +670,30 @@ export const App: React.FC = () => {
     <div className="studio-shell">
       {/* Top Bar */}
       <header className="topbar">
-        <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
           <div className="brand">
             <img src="/logo.svg" alt="HiveMindStudio" width={24} height={24} />
             <span>HiveMindStudio</span>
+          </div>
+          <div className="driver-toggle" style={{ height: 28, alignItems: "center" }}>
+            <button
+              type="button"
+              className={mainView === "workspace" ? "active-cli" : ""}
+              style={{ fontSize: 11, padding: "5px 10px", display: "inline-flex", alignItems: "center", gap: 5 }}
+              onClick={() => setMainView("workspace")}
+              title="Open Projects, Sessions, and Multi-Agent Chat Workspace"
+            >
+              <MessageSquare size={12} /> Workspace
+            </button>
+            <button
+              type="button"
+              className={mainView === "roster" ? "active-mcp" : ""}
+              style={{ fontSize: 11, padding: "5px 10px", display: "inline-flex", alignItems: "center", gap: 5 }}
+              onClick={() => setMainView("roster")}
+              title="Open global Agent Roster setup (install CLIs, API keys, CLI/MCP toggle)"
+            >
+              <Bot size={12} /> Agent Roster ({readyAgents.length}/{agents.length})
+            </button>
           </div>
           <button
             className="workspace-pill"
@@ -641,7 +701,7 @@ export const App: React.FC = () => {
             title="Open or switch to another project folder"
           >
             <FolderOpen size={13} color="var(--cyan)" />
-            <span>{activeSession?.workspacePath ?? "."}</span>
+            <span>{activeProject?.name ?? activeSession?.workspacePath ?? "."}</span>
           </button>
         </div>
 
@@ -701,301 +761,205 @@ export const App: React.FC = () => {
       {statusToast && <div className="toast-floating">{statusToast}</div>}
 
       <div className="studio-body">
-        {/* Left Sidebar */}
-        <aside className="sidebar">
-          <div className="sidebar-section">
-            <div className="section-header">
-              <span>Projects ({projects.length})</span>
-              <button
-                className="btn btn-sm"
-                onClick={handleOpenProject}
-                title="Open a new project folder"
-              >
-                <Plus size={11} /> Open
-              </button>
-            </div>
-            {projects.map((p) => (
-              <div
-                key={p.id}
-                className={`session-item ${p.id === activeProjectId ? "active" : ""}`}
-                onClick={() => void handleSelectProject(p)}
-                title={p.path}
-              >
-                <div style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
-                  <FolderOpen size={12} color={p.id === activeProjectId ? "#38bdf8" : "#64748b"} />
-                  <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontWeight: 600 }}>
-                    {p.name}
-                  </span>
-                </div>
-                <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
-                  <span style={{ fontSize: 10, color: "#64748b" }}>{p.sessionCount ?? 0}</span>
-                  {projects.length > 1 && (
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      style={{ padding: "1px 3px", border: "none", background: "transparent" }}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        void handleDeleteProject(p.id);
-                      }}
-                      title="Remove project from list"
-                    >
-                      <X size={10} />
-                    </button>
-                  )}
-                </div>
-              </div>
-            ))}
-          </div>
-
-          <div className="sidebar-section">
-            <div className="section-header">
-              <span>Threads</span>
-              <button
-                className="btn btn-sm"
-                onClick={handleNewSession}
-                title="Start a new thread in the current project"
-              >
-                <Plus size={11} /> New
-              </button>
-            </div>
-            {sessions.map((s) => (
-              <div
-                key={s.id}
-                className={`session-item ${s.id === activeSessionId ? "active" : ""}`}
-                onClick={() => setActiveSessionId(s.id)}
-              >
-                <div style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
-                  <MessageSquare size={11} color="#94a3b8" />
-                  <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                    {s.title}
-                  </span>
-                </div>
-              </div>
-            ))}
-          </div>
-
-          <div className="sidebar-section">
-            <div className="section-header">
-              <span>Agent Roster</span>
-              <div style={{ display: "flex", gap: 4 }}>
-                <button
-                  className="btn btn-sm"
-                  onClick={handleRescanAgents}
-                  disabled={rescanning}
-                  title="Rescan installed CLIs on PATH and check configured API keys"
-                >
-                  <RefreshCw size={10} /> {rescanning ? "..." : "Scan"}
-                </button>
-                <button
-                  className="btn btn-sm"
-                  onClick={() => setEditingAgent("new")}
-                  title="Add a new agent (CLI, MCP, or LLM API)"
-                >
-                  <Plus size={11} />
-                </button>
-              </div>
-            </div>
-            {agents.map((agent) => {
-              const st = agentStates[agent.id];
-              const avail = availabilityMap[agent.id];
-              const isAvailable = avail?.available ?? false;
-              const u = usageByAgent[agent.id];
-              const used = u?.usedPercent;
-              const pRole = projectRoles[agent.id];
-              const roleLabel = pRole?.roleFlag || agent.roleFlag;
-              const effModel = pRole?.model || agent.model;
-              const effLevel = pRole?.effort || agent.effort;
-              const isProjManager = activeProject?.managerAgentId === agent.id;
-              return (
-                <div
-                  key={agent.id}
-                  className="agent-card"
-                  style={{
-                    opacity: isAvailable && agent.enabled ? 1 : 0.6,
-                    borderColor: isProjManager ? "rgba(245, 158, 11, 0.7)" : undefined,
-                  }}
-                  title={avail?.reason ?? "Checking availability..."}
-                >
-                  <div className="agent-card-top">
-                    <div style={{ display: "flex", alignItems: "center", gap: 6, flex: 1, minWidth: 0 }}>
-                      <span
-                        className={`agent-dot ${st?.status === "working" ? "working" : ""}`}
-                        style={{
-                          background: isAvailable ? agent.color : "#475569",
-                          color: agent.color,
-                        }}
-                      />
-                      <strong style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", flex: 1, minWidth: 0 }}>
-                        {agent.name}
-                      </strong>
-                    </div>
-                    <div style={{ display: "flex", alignItems: "center", gap: 4, flexShrink: 0 }}>
-                      <input
-                        type="checkbox"
-                        checked={isAvailable && agent.enabled}
-                        disabled={!isAvailable}
-                        onChange={() => handleToggleAgent(agent)}
-                        title={
-                          isAvailable
-                            ? "Enable or disable this agent"
-                            : `Locked: ${avail?.reason ?? "CLI not installed or missing API key"}`
-                        }
-                      />
-                      <button
-                        className="btn btn-sm"
-                        style={{ padding: "2px 4px" }}
-                        onClick={() => setEditingAgent(agent)}
-                        title="Configure project role flag, model, effort, API key, and quota"
-                      >
-                        <Settings size={11} />
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* Row 2: CLI/MCP Toggle + Manager Crown + Project Role Flag + Model/Effort */}
-                  <div style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 4, marginTop: 6 }}>
-                    {agent.driver === "api" ? (
-                      <span className="badge badge-api">api</span>
-                    ) : (
-                      <div className="driver-toggle" title="Switch between calling this agent via CLI or MCP">
-                        <button
-                          type="button"
-                          className={agent.driver === "cli" ? "active-cli" : ""}
-                          onClick={() => void handleSwitchAgentDriver(agent, "cli")}
-                          title="Run this agent via local CLI"
-                        >
-                          CLI
-                        </button>
-                        <button
-                          type="button"
-                          className={agent.driver === "mcp" ? "active-mcp" : ""}
-                          onClick={() => void handleSwitchAgentDriver(agent, "mcp")}
-                          title="Run this agent via connected MCP server"
-                        >
-                          MCP
-                        </button>
-                      </div>
-                    )}
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      disabled={!isAvailable}
-                      style={{
-                        padding: "1px 5px",
-                        fontSize: 10,
-                        background: isProjManager ? "rgba(245, 158, 11, 0.25)" : undefined,
-                        borderColor: isProjManager ? "#f59e0b" : undefined,
-                      }}
-                      onClick={() => void handleToggleManager(agent)}
-                      title={
-                        isProjManager
-                          ? `Current Manager for "${activeProject?.name ?? "project"}" (click to clear)`
-                          : `Set as Manager for "${activeProject?.name ?? "project"}": receives requests first and delegates sub-tasks to workers to save tokens`
-                      }
-                    >
-                      <Crown size={10} color={isProjManager ? "#fbbf24" : "#64748b"} />
-                      {isProjManager && <span style={{ color: "#fbbf24" }}>Mgr</span>}
-                    </button>
-                    {roleLabel && <span className="badge badge-private">{roleLabel}</span>}
-                    {effModel && (
-                      <span style={{ fontSize: 10, color: "#94a3b8" }}>
-                        {effModel}
-                        {effLevel ? ` · ${effLevel}` : ""}
-                      </span>
-                    )}
-                  </div>
-
-                  <div
-                    style={{
-                      fontSize: 11,
-                      color: isAvailable ? "#94a3b8" : "#f87171",
-                      marginTop: 4,
-                      display: "flex",
-                      justifyContent: "space-between",
-                      gap: 4,
-                    }}
+        {mainView === "roster" ? (
+          <AgentRosterPage
+            agents={agents}
+            agentStates={agentStates}
+            availabilityMap={availabilityMap}
+            usageByAgent={usageByAgent}
+            rescanning={rescanning}
+            installingAgentId={installingAgentId}
+            onRescan={() => void handleRescanAgents()}
+            onAddAgent={() => setEditingAgent("new")}
+            onEditAgent={(a) => setEditingAgent(a)}
+            onToggleAgent={(a) => void handleToggleAgent(a)}
+            onSwitchDriver={(a, next) => void handleSwitchAgentDriver(a, next)}
+            onInstallCli={(a) => void handleInstallAgentCli(a)}
+          />
+        ) : (
+          <>
+            {/* Left Sidebar: Projects -> Nested Sessions Tree + Skills */}
+            <aside className="sidebar">
+              <div className="sidebar-section">
+                <div className="section-header">
+                  <span>Projects ({projects.length})</span>
+                  <button
+                    className="btn btn-sm"
+                    onClick={handleOpenProject}
+                    title="Open a new project folder"
                   >
-                    <span>
-                      @{agent.handle}
-                      {u?.planLabel ? ` · ${u.planLabel}` : ""}
-                    </span>
-                    <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                      {!isAvailable
-                        ? agent.driver === "cli"
-                          ? "CLI not installed"
-                          : agent.driver === "mcp"
-                          ? "MCP disconnected"
-                          : "No API key"
-                        : st?.status === "working"
-                        ? "Working..."
-                        : used !== undefined
-                        ? `${used}% used`
-                        : `${(u?.windowTotalTokens ?? 0).toLocaleString()} tok`}
-                    </span>
-                  </div>
+                    <Plus size={11} /> Open
+                  </button>
+                </div>
 
-                  {!isAvailable && agent.driver === "cli" && ["claude", "codex", "gemini", "qwen"].includes(agent.cliPreset ?? "") ? (
-                    <button
-                      type="button"
-                      className="btn btn-sm btn-cyan"
-                      style={{ marginTop: 6, width: "100%", justifyContent: "center" }}
-                      disabled={installingAgentId !== null}
-                      onClick={() => void handleInstallAgentCli(agent)}
-                      title={`Install official ${agent.name} CLI globally via npm`}
-                    >
-                      <Download size={11} />
-                      <span>{installingAgentId === agent.id ? "Installing CLI..." : "Install CLI"}</span>
-                    </button>
-                  ) : (
-                    !isAvailable &&
-                    avail?.installHint && (
-                      <div style={{ fontSize: 10, color: "#64748b", marginTop: 3, wordBreak: "break-all" }}>
-                        {avail.installHint}
-                      </div>
-                    )
-                  )}
-
-                  {isAvailable && used !== undefined && (
-                    <div className="progress-track">
+                {projects.map((p) => {
+                  const isExpanded = expandedProjects[p.id] ?? p.id === activeProjectId;
+                  const projSessions = sessionsByProject[p.id] ?? (p.id === activeProjectId ? sessions : []);
+                  return (
+                    <div key={p.id} style={{ marginBottom: 6 }}>
                       <div
-                        className="progress-fill"
-                        style={{
-                          width: `${Math.min(100, used)}%`,
-                          background: used < 70 ? "#10b981" : used < 90 ? "#f59e0b" : "#f43f5e",
-                        }}
-                      />
+                        className={`session-item ${p.id === activeProjectId ? "active" : ""}`}
+                        onClick={() => void handleSelectProject(p)}
+                        title={p.path}
+                      >
+                        <div style={{ display: "flex", alignItems: "center", gap: 5, minWidth: 0, flex: 1 }}>
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            style={{ padding: 0, border: "none", background: "transparent" }}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setExpandedProjects((prev) => ({ ...prev, [p.id]: !isExpanded }));
+                            }}
+                            title={isExpanded ? "Collapse sessions" : "Expand sessions"}
+                          >
+                            {isExpanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+                          </button>
+                          <FolderOpen size={12} color={p.id === activeProjectId ? "var(--cyan)" : "var(--text-2)"} />
+                          <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontWeight: 600 }}>
+                            {p.name}
+                          </span>
+                        </div>
+                        <div style={{ display: "flex", alignItems: "center", gap: 2, flexShrink: 0 }}>
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            style={{ padding: "1px 4px", border: "none", background: "transparent" }}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void handleNewSessionInProject(p);
+                            }}
+                            title={`Create a new session inside "${p.name}"`}
+                          >
+                            <Plus size={11} />
+                          </button>
+                          {projects.length > 1 && (
+                            <button
+                              type="button"
+                              className="btn btn-sm"
+                              style={{ padding: "1px 3px", border: "none", background: "transparent" }}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                void handleDeleteProject(p.id);
+                              }}
+                              title="Remove project from list"
+                            >
+                              <X size={10} />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      {isExpanded && (
+                        <div style={{ paddingLeft: 18, marginTop: 2 }}>
+                          {projSessions.map((s) => (
+                            <div
+                              key={s.id}
+                              className={`session-item ${s.id === activeSessionId ? "active" : ""}`}
+                              style={{ padding: "5px 8px", fontSize: 12 }}
+                              onClick={() => void handleSelectProject(p, s.id)}
+                            >
+                              <div style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
+                                <MessageSquare size={11} color="var(--text-2)" />
+                                <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                                  {s.title}
+                                </span>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
                     </div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-
-          <div className="sidebar-section" style={{ borderBottom: "none" }}>
-            <div className="section-header">
-              <span>Skills ({skills.length})</span>
-              <Wrench size={11} />
-            </div>
-            {skills.length === 0 ? (
-              <div style={{ fontSize: 11, color: "#64748b" }}>
-                Place <code>SKILL.md</code> in <code>.hivemind/skills</code> or <code>~/.claude/skills</code>
+                  );
+                })}
               </div>
-            ) : (
-              skills.slice(0, 10).map((s) => (
-                <div key={s.name} style={{ fontSize: 11, marginBottom: 6 }}>
-                  <div style={{ color: "#e2e8f0", fontWeight: 600 }}>{s.name}</div>
-                  <div style={{ color: "#64748b", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                    {s.description}
-                  </div>
-                </div>
-              ))
-            )}
-          </div>
-        </aside>
 
-        {/* Center Blackboard Thread */}
-        <main className="main-column">
+              <div className="sidebar-section" style={{ borderBottom: "none" }}>
+                <div className="section-header">
+                  <span>Skills ({skills.length})</span>
+                  <Wrench size={11} />
+                </div>
+                {skills.length === 0 ? (
+                  <div style={{ fontSize: 11, color: "var(--text-2)" }}>
+                    Place <code>SKILL.md</code> in <code>.hivemind/skills</code> or <code>~/.claude/skills</code>
+                  </div>
+                ) : (
+                  skills.slice(0, 12).map((s) => (
+                    <div key={s.name} style={{ fontSize: 11, marginBottom: 6 }}>
+                      <div style={{ color: "var(--text-0)", fontWeight: 600 }}>{s.name}</div>
+                      <div style={{ color: "var(--text-2)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                        {s.description}
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+            </aside>
+
+            {/* Center Workspace: Sub-tabs [Chat | Roles & Manager] */}
+            <main className="main-column">
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  padding: "6px 16px",
+                  borderBottom: "1px solid var(--border)",
+                  background: "var(--bg-1)",
+                  gap: 10,
+                }}
+              >
+                <div style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0, fontSize: 12 }}>
+                  <strong style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                    {activeProject?.name ?? "Project"}
+                  </strong>
+                  <span style={{ color: "var(--text-2)" }}>/</span>
+                  <span style={{ color: "var(--text-1)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                    {activeSession?.title ?? "Session"}
+                  </span>
+                </div>
+
+                <div className="driver-toggle" style={{ height: 26, alignItems: "center" }}>
+                  <button
+                    type="button"
+                    className={workspaceSubTab === "chat" ? "active-cli" : ""}
+                    style={{ fontSize: 11, padding: "4px 10px", display: "inline-flex", alignItems: "center", gap: 4 }}
+                    onClick={() => setWorkspaceSubTab("chat")}
+                    title="Shared Blackboard chat for this session"
+                  >
+                    <MessageSquare size={11} /> Chat
+                  </button>
+                  <button
+                    type="button"
+                    className={workspaceSubTab === "roles" ? "active-mcp" : ""}
+                    style={{ fontSize: 11, padding: "4px 10px", display: "inline-flex", alignItems: "center", gap: 4 }}
+                    onClick={() => setWorkspaceSubTab("roles")}
+                    title="Configure Manager, Role Flags, Model, Effort, and Scopes for this project"
+                  >
+                    <Users size={11} /> Roles &amp; Manager
+                  </button>
+                </div>
+              </div>
+
+              {workspaceSubTab === "roles" ? (
+                <ProjectRolesTab
+                  project={activeProject}
+                  readyAgents={readyAgents}
+                  projectRoles={projectRoles}
+                  onToggleManager={handleToggleManager}
+                  onSaveRole={async (agentId, role) => {
+                    if (!activeProjectId) return;
+                    const { role: saved } = await api.upsertProjectRole(activeProjectId, {
+                      agentId,
+                      ...role,
+                    });
+                    setProjectRoles((prev) => ({ ...prev, [saved.agentId]: saved }));
+                    notify(`Saved role "${saved.roleFlag}" for project "${activeProject?.name ?? ""}"`);
+                  }}
+                  onOpenRoster={() => setMainView("roster")}
+                />
+              ) : (
+                <>
           <div className="thread-scroll">
             {events.length === 0 && (
               <div style={{ textAlign: "center", marginTop: 48, color: "#94a3b8" }}>
@@ -1264,11 +1228,13 @@ export const App: React.FC = () => {
                   <Square size={13} /> Stop
                 </button>
               )}
-            </div>
-          </div>
-        </main>
+                </div>
+              </div>
+                </>
+              )}
+            </main>
 
-        {/* Right Panel */}
+            {/* Right Panel */}
         {showRightPanel && (
           <aside className="right-panel">
             <div className="panel-tabs">
@@ -1685,6 +1651,8 @@ export const App: React.FC = () => {
               )}
             </div>
           </aside>
+        )}
+          </>
         )}
       </div>
 
