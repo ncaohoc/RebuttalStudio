@@ -155,11 +155,23 @@ export const App: React.FC = () => {
 
   const threadEndRef = useRef<HTMLDivElement>(null);
   const geminiHostRef = useRef<HTMLDivElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
   const activeSessionIdRef = useRef(activeSessionId);
   const agentsRef = useRef(agents);
   activeSessionIdRef.current = activeSessionId;
   agentsRef.current = agents;
   const isDesktop = Boolean(window.hivemindDesktop?.isDesktop);
+
+  // Auto-grow composer textarea up to 220px, then scroll
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    const maxH = 220;
+    const nextH = Math.min(el.scrollHeight, maxH);
+    el.style.height = `${Math.max(24, nextH)}px`;
+    el.style.overflowY = el.scrollHeight > maxH ? "auto" : "hidden";
+  }, [composerText]);
 
   // Client-side countdown ticker (every 30s, zero API calls)
   useEffect(() => {
@@ -1549,74 +1561,6 @@ export const App: React.FC = () => {
               </div>
             </div>
 
-            {attachments.length > 0 && (
-              <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
-                {attachments.map((att) =>
-                  att.previewDataUrl ? (
-                    <div
-                      key={att.path}
-                      style={{ position: "relative", width: 52, height: 52, flexShrink: 0 }}
-                      title={`${att.name}\n${att.path}`}
-                    >
-                      <img
-                        src={att.previewDataUrl}
-                        alt={att.name}
-                        style={{
-                          width: 52,
-                          height: 52,
-                          objectFit: "cover",
-                          borderRadius: 8,
-                          border: "1px solid var(--border)",
-                          display: "block",
-                        }}
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setAttachments((prev) => prev.filter((x) => x.path !== att.path))}
-                        title="Remove attachment"
-                        style={{
-                          position: "absolute",
-                          top: -5,
-                          right: -5,
-                          width: 17,
-                          height: 17,
-                          borderRadius: "50%",
-                          border: "1px solid var(--border)",
-                          background: "var(--bg-1)",
-                          color: "var(--text-0)",
-                          cursor: "pointer",
-                          display: "flex",
-                          alignItems: "center",
-                          justifyContent: "center",
-                          padding: 0,
-                        }}
-                      >
-                        <X size={10} />
-                      </button>
-                    </div>
-                  ) : (
-                    <span
-                      key={att.path}
-                      className="usage-chip"
-                      style={{ padding: "3px 8px", fontSize: 11 }}
-                      title={att.path}
-                    >
-                      {att.kind === "folder" ? <FolderOpen size={11} color="var(--cyan)" /> : <FileText size={11} color="var(--amber)" />}
-                      <span>{att.name}</span>
-                      <button
-                        type="button"
-                        style={{ background: "transparent", border: "none", color: "var(--text-2)", cursor: "pointer", padding: 0, display: "inline-flex" }}
-                        onClick={() => setAttachments((prev) => prev.filter((x) => x.path !== att.path))}
-                        title="Remove attachment"
-                      >
-                        <X size={11} />
-                      </button>
-                    </span>
-                  )
-                )}
-              </div>
-            )}
-
             {isDraggingOver && (
               <div
                 style={{
@@ -1632,17 +1576,100 @@ export const App: React.FC = () => {
             )}
 
             <div className="composer-input-row">
-              <textarea
-                value={composerText}
-                onChange={(e) => setComposerText(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && !e.shiftKey) {
-                    e.preventDefault();
-                    void handleSend();
-                  }
-                }}
-                placeholder="Ask an available agent, or run parallel scopes: @claude [src/api/**] task A @codex [src/ui/**] task B"
-              />
+              <div className="composer-box">
+                {attachments.length > 0 && (
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
+                    {attachments.map((att) =>
+                      att.previewDataUrl ? (
+                        <div
+                          key={att.path}
+                          style={{ position: "relative", width: 52, height: 52, flexShrink: 0 }}
+                          title={`${att.name}\n${att.path}`}
+                        >
+                          <img
+                            src={att.previewDataUrl}
+                            alt={att.name}
+                            style={{
+                              width: 52,
+                              height: 52,
+                              objectFit: "cover",
+                              borderRadius: 8,
+                              border: "1px solid var(--border)",
+                              display: "block",
+                            }}
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setAttachments((prev) => prev.filter((x) => x.path !== att.path))}
+                            title="Remove attachment"
+                            style={{
+                              position: "absolute",
+                              top: -5,
+                              right: -5,
+                              width: 17,
+                              height: 17,
+                              borderRadius: "50%",
+                              border: "1px solid var(--border)",
+                              background: "var(--bg-1)",
+                              color: "var(--text-0)",
+                              cursor: "pointer",
+                              display: "flex",
+                              alignItems: "center",
+                              justifyContent: "center",
+                              padding: 0,
+                            }}
+                          >
+                            <X size={10} />
+                          </button>
+                        </div>
+                      ) : (
+                        <span
+                          key={att.path}
+                          className="usage-chip"
+                          style={{ padding: "3px 8px", fontSize: 11 }}
+                          title={att.path}
+                        >
+                          {att.kind === "folder" ? (
+                            <FolderOpen size={11} color="var(--cyan)" />
+                          ) : (
+                            <FileText size={11} color="var(--amber)" />
+                          )}
+                          <span>{att.name}</span>
+                          <button
+                            type="button"
+                            style={{
+                              background: "transparent",
+                              border: "none",
+                              color: "var(--text-2)",
+                              cursor: "pointer",
+                              padding: 0,
+                              display: "inline-flex",
+                            }}
+                            onClick={() => setAttachments((prev) => prev.filter((x) => x.path !== att.path))}
+                            title="Remove attachment"
+                          >
+                            <X size={11} />
+                          </button>
+                        </span>
+                      )
+                    )}
+                  </div>
+                )}
+
+                <textarea
+                  ref={textareaRef}
+                  rows={1}
+                  value={composerText}
+                  onChange={(e) => setComposerText(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !e.shiftKey) {
+                      e.preventDefault();
+                      void handleSend();
+                    }
+                  }}
+                  placeholder="Ask an available agent, or run parallel scopes: @claude [src/api/**] task A @codex [src/ui/**] task B"
+                />
+              </div>
               <button
                 className="btn btn-primary"
                 style={{ height: 42, padding: "0 16px" }}
