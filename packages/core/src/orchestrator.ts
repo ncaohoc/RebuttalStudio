@@ -9,6 +9,7 @@ import type {
   ApprovalPolicy,
   ApprovalRequest,
   CanonicalEvent,
+  DebateTurn,
   DispatchTransport,
   EventVisibility,
   FileLockInfo,
@@ -37,6 +38,7 @@ import {
   filterVisibleEvents,
   parseDelegationTasks,
 } from "./compiler/contextCompiler.js";
+import { buildDebatePrompt, MAX_DEBATE_ROUNDS } from "./debate.js";
 import {
   checkAgentAvailability,
   checkAllAgentsAvailability,
@@ -683,6 +685,32 @@ export class HiveOrchestrator extends EventEmitter {
 
     const snapshotSeqId = userEvent.seqId;
     const transport: DispatchTransport = req.transport ?? "auto";
+    const debateRounds = Math.min(MAX_DEBATE_ROUNDS, Math.floor(Number(req.debateRounds) || 0));
+    // Scopes and worktrees mean the user is splitting work; private replies cannot be seen by the others
+    const isDebate =
+      debateRounds > 0 &&
+      targets.length > 1 &&
+      visibility === "shared" &&
+      !req.useWorktrees &&
+      !targets.some((t) => t.scopes?.length);
+    if (isDebate) {
+      const manager =
+        readyAgents.find((a) => a.id === projectManagerId) ?? readyAgents.find((a) => a.isManager);
+      void this.runDebate({
+        session,
+        participants: targets.map((t) => t.agent),
+        manager,
+        rounds: debateRounds,
+        question: enrichedPrompt,
+        snapshotSeqId,
+        transport,
+      }).catch((err: unknown) => {
+        const msg = err instanceof Error ? err.message : String(err);
+        this.postNote(session, `⚠ The debate stopped because of an error: ${msg}`, visibility);
+      });
+      return { userEvent, dispatchedAgents: targets.map((t) => t.agent.id) };
+    }
+
     const useWorktrees = await this.shouldUseWorktrees(
       session,
       targets.map((t) => t.agent),
@@ -722,6 +750,70 @@ export class HiveOrchestrator extends EventEmitter {
       userEvent,
       dispatchedAgents: targets.map((t) => t.agent.id),
     };
+  }
+
+  /** Openings in parallel, rebuttals one at a time so each agent answers the latest message, then a conclusion. */
+  private async runDebate(params: {
+    session: SessionInfo;
+    participants: AgentConfig[];
+    manager?: AgentConfig;
+    rounds: number;
+    question: string;
+    snapshotSeqId: number;
+    transport: DispatchTransport;
+  }): Promise<void> {
+    const { session, participants, manager, rounds, question, snapshotSeqId, transport } = params;
+    const debateId = crypto.randomUUID();
+    const abortCtrl = new AbortController();
+    this.activeRuns.set(debateId, abortCtrl); // so Stop also works between two turns
+    const stopped = () => abortCtrl.signal.aborted;
+
+    const speak = async (agent: AgentConfig, turn: DebateTurn): Promise<boolean> => {
+      const isOpening = turn.phase === "opening";
+      const result = await this.runSingleAgent({
+        session,
+        agent,
+        snapshotSeqId: isOpening ? snapshotSeqId : this.store.getLatestSeqId(session.id),
+        taskPrompt: buildDebatePrompt({ turn, rounds, agent, participants, question }),
+        visibility: "shared",
+        transport,
+        debate: turn,
+      });
+      return result.ok;
+    };
+
+    try {
+      this.postNote(
+        session,
+        `⚖ Debate between ${participants.map((a) => a.name).join(", ")}: openings, ${rounds} rebuttal round${
+          rounds > 1 ? "s" : ""
+        }, then a conclusion. No files will be changed.`,
+        "shared"
+      );
+
+      const opened = await Promise.all(participants.map((a) => speak(a, { phase: "opening" })));
+      let active = participants.filter((_, i) => opened[i]);
+
+      for (let round = 1; round <= rounds; round++) {
+        for (const agent of [...active]) {
+          if (stopped()) return;
+          if (active.length < 2) break;
+          if (!(await speak(agent, { phase: "rebuttal", round }))) active = active.filter((a) => a !== agent);
+        }
+      }
+      if (stopped()) return;
+      if (active.length < 2) {
+        this.postNote(session, "⚠ The debate ended early because fewer than two agents could answer.", "shared");
+        return;
+      }
+
+      const closers = manager ? [manager, ...active.filter((a) => a.id !== manager.id)] : active;
+      for (const closer of closers) {
+        if ((await speak(closer, { phase: "conclusion" })) || stopped()) return;
+      }
+    } finally {
+      this.activeRuns.delete(debateId);
+    }
   }
 
   private resolveDriver(agent: AgentConfig, transport?: DispatchTransport): AgentConfig["driver"] {
@@ -786,12 +878,17 @@ export class HiveOrchestrator extends EventEmitter {
     changed: string[];
     scopes?: string[];
     readOnly: boolean;
+    debate?: DebateTurn;
     visibility: EventVisibility;
   }): void {
-    const { session, agent, changed, scopes, readOnly, visibility } = params;
+    const { session, agent, changed, scopes, readOnly, debate, visibility } = params;
     const unexpected = readOnly ? changed : scopes?.length ? changed.filter((f) => !isInScope(f, scopes)) : [];
     if (unexpected.length === 0) return;
-    const reason = readOnly ? `although "Ask first" is on` : `outside its scope (${scopes!.join(", ")})`;
+    const reason = debate
+      ? "although a debate is read-only"
+      : readOnly
+      ? `although "Ask first" is on`
+      : `outside its scope (${scopes!.join(", ")})`;
     const list = unexpected.slice(0, 20).map((f) => `- ${f}`);
     if (unexpected.length > list.length) list.push(`- and ${unexpected.length - list.length} more`);
     this.postNote(
@@ -815,6 +912,7 @@ export class HiveOrchestrator extends EventEmitter {
     allowWorktreeOnDelegation?: boolean;
     focusedTaskOnly?: boolean; // Send only taskPrompt, without the shared history
     isolatedRun?: boolean; // Delegated task: leaves the agent's own conversation and cursor untouched
+    debate?: DebateTurn; // Read-only turn of a debate
   }): Promise<{ ok: boolean; agentName: string; handle: string; text?: string; filesChanged?: string[]; worktreeBranch?: string; error?: string }> {
     const {
       session,
@@ -829,7 +927,10 @@ export class HiveOrchestrator extends EventEmitter {
       allowWorktreeOnDelegation,
       focusedTaskOnly,
       isolatedRun,
+      debate,
     } = params;
+    // After the opening, the snapshot event is another agent's message rather than the user's request
+    const includeSnapshotEvent = Boolean(debate && debate.phase !== "opening");
     const runId = crypto.randomUUID();
     const abortCtrl = new AbortController();
     this.activeRuns.set(runId, abortCtrl);
@@ -870,7 +971,8 @@ export class HiveOrchestrator extends EventEmitter {
 
       const events = this.store.listEvents(session.id);
       const effectiveDriver = this.resolveDriver(agent, transport);
-      const readOnly = effectiveDriver !== "api" && this.approvalGate.getPolicy() === "ask";
+      const readOnly =
+        Boolean(debate) || (effectiveDriver !== "api" && this.approvalGate.getPolicy() === "ask");
       const attachedPaths = filterVisibleEvents(events, agent.id, snapshotSeqId)
         .filter((e) => e.actorId === "user")
         .flatMap((e) => e.metadata?.attachments?.map((a) => a.path) ?? []);
@@ -932,7 +1034,7 @@ export class HiveOrchestrator extends EventEmitter {
                 const compiled = compileForApiAgent({
                   agent: effectiveAgent,
                   // The triggering message is replaced by taskPrompt, which also carries its attachments
-                  events: focusedTaskOnly ? [] : events.filter((e) => e.seqId !== snapshotSeqId),
+                  events: focusedTaskOnly ? [] : events.filter((e) => includeSnapshotEvent || e.seqId !== snapshotSeqId),
                   workspacePath: executionPath,
                   skills,
                   snapshotSeqId,
@@ -950,6 +1052,7 @@ export class HiveOrchestrator extends EventEmitter {
               mcpHost: this.mcpHost,
               approvalGate: this.approvalGate,
               attachedPaths,
+              readOnly,
               scopes,
               signal: abortCtrl.signal,
               callbacks,
@@ -967,7 +1070,8 @@ export class HiveOrchestrator extends EventEmitter {
                 hasCliSession: false,
                 managerWorkers,
                 projectRoles,
-                readOnly,
+                includeSnapshotEvent,
+                readOnly: readOnly && !debate, // debate prompts state their own read-only rule
               });
               return runMcpAgent({
                 agent: effectiveAgent,
@@ -990,7 +1094,8 @@ export class HiveOrchestrator extends EventEmitter {
                 hasCliSession,
                 managerWorkers,
                 projectRoles,
-                readOnly,
+                includeSnapshotEvent,
+                readOnly: readOnly && !debate, // debate prompts state their own read-only rule
               });
               return runCliAgent({
                 agent: effectiveAgent,
@@ -1011,7 +1116,7 @@ export class HiveOrchestrator extends EventEmitter {
         // Also after a failed or stopped run, which may have edited files too
         if (before) {
           changedFiles = await listChangedSince(executionPath, before).catch(() => []);
-          this.reportUnexpectedChanges({ session, agent, changed: changedFiles, scopes, readOnly, visibility });
+          this.reportUnexpectedChanges({ session, agent, changed: changedFiles, scopes, readOnly, debate, visibility });
         }
       }
       const filesChanged = result.filesChanged ?? (changedFiles.length > 0 ? changedFiles : undefined);
@@ -1049,6 +1154,7 @@ export class HiveOrchestrator extends EventEmitter {
           scopeGlobs: scopes,
           worktreeBranch,
           usage: result.usage,
+          debate,
           isolatedRun,
         },
       });

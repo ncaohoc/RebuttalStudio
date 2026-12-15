@@ -33,6 +33,7 @@ export interface ApiRunContext {
   approvalGate?: ApprovalGate;
   scopes?: string[];
   attachedPaths?: string[];
+  readOnly?: boolean; // Offer only the tools that cannot change anything
   signal?: AbortSignal;
   callbacks: DriverCallbacks;
 }

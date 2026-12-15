@@ -192,6 +192,7 @@ export function compileDeltaForCliAgent(params: {
   taskPrompt: string;
   scopes?: string[];
   hasCliSession?: boolean;
+  includeSnapshotEvent?: boolean; // The snapshot event is context, not the message behind taskPrompt
   managerWorkers?: AgentConfig[];
   projectRoles?: ProjectAgentRole[];
   readOnly?: boolean;
@@ -214,7 +215,7 @@ export function compileDeltaForCliAgent(params: {
           // Own replies are already in the resumed session, except those from isolated delegated runs
           (e.actorId !== params.agent.id || e.metadata?.isolatedRun)
       )
-    : sinceCheckpoint.filter((e) => e.seqId < params.snapshotSeqId);
+    : sinceCheckpoint.filter((e) => params.includeSnapshotEvent || e.seqId < params.snapshotSeqId);
 
   const sections: string[] = [];
 

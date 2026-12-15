@@ -23,6 +23,7 @@ import {
   Plug,
   Plus,
   RefreshCw,
+  Scale,
   Send,
   SlidersHorizontal,
   ShieldAlert,
@@ -111,6 +112,15 @@ export const App: React.FC = () => {
   const [isDraggingOver, setIsDraggingOver] = useState(false);
   const [visibility, setVisibility] = useState<EventVisibility>("shared");
   const [useWorktrees, setUseWorktrees] = useState(false);
+  const [debateOn, setDebateOn] = useState(() => localStorage.getItem("hivemind-debate") !== "off");
+  const [debateRounds, setDebateRounds] = useState(() => {
+    const saved = Number(localStorage.getItem("hivemind-debate-rounds"));
+    return saved >= 1 && saved <= 3 ? saved : 1;
+  });
+  useEffect(() => {
+    localStorage.setItem("hivemind-debate", debateOn ? "on" : "off");
+    localStorage.setItem("hivemind-debate-rounds", String(debateRounds));
+  }, [debateOn, debateRounds]);
   const [transport, setTransport] = useState<DispatchTransport>("auto");
   const [rightTab, setRightTab] = useState<RightTab>("usage");
   const [showRightPanel, setShowRightPanel] = useState(true);
@@ -454,6 +464,7 @@ export const App: React.FC = () => {
         content: text,
         visibility,
         useWorktrees,
+        debateRounds: debateOn ? debateRounds : 0,
         transport,
         attachments: attachments.length > 0 ? attachments : undefined,
       });
@@ -1417,7 +1428,7 @@ export const App: React.FC = () => {
                   <button
                     className="btn btn-sm btn-ghost"
                     onClick={() => setComposerText((t) => `${t}${t && !t.endsWith(" ") ? " " : ""}@all `)}
-                    title="Dispatch to all enabled agents in parallel"
+                    title={debateOn ? "Have all enabled agents debate your message" : "Dispatch to all enabled agents in parallel"}
                   >
                     Everyone
                   </button>
@@ -1633,6 +1644,20 @@ export const App: React.FC = () => {
                     {visibility === "private" ? <EyeOff size={13} /> : <Eye size={13} />}
                     {visibility === "private" ? "Private" : "Shared"}
                   </button>
+                  {readyAgents.length > 1 && (
+                    <button
+                      className={`btn btn-sm ${debateOn ? "btn-active" : "btn-ghost"}`}
+                      aria-pressed={debateOn}
+                      onClick={() => setDebateOn((v) => !v)}
+                      title={
+                        debateOn
+                          ? "On: when you call two or more agents, they debate and then conclude, without changing files. Skipped for private messages, [scopes] and Worktrees on."
+                          : "Off: agents called together answer in parallel, without replying to each other"
+                      }
+                    >
+                      <Scale size={13} /> Debate {debateOn ? "on" : "off"}
+                    </button>
+                  )}
                   <button
                     className={`btn btn-sm ${useWorktrees ? "btn-active" : "btn-ghost"}`}
                     aria-pressed={useWorktrees}
@@ -1661,7 +1686,7 @@ export const App: React.FC = () => {
                     <ShieldAlert size={13} /> {approvalPolicy === "ask" ? "Ask first" : "Auto-approve"}
                   </button>
                   <PopoverMenu
-                    title="Transport, compact context and Gemini Web"
+                    title="Debate rounds, transport, compact context and Gemini Web"
                     label={
                       <>
                         <SlidersHorizontal size={13} />
@@ -1669,6 +1694,21 @@ export const App: React.FC = () => {
                       </>
                     }
                   >
+                    <div className="popover-label">Debate rebuttal rounds</div>
+                    <div className="driver-toggle">
+                      {[1, 2, 3].map((n) => (
+                        <button
+                          key={n}
+                          type="button"
+                          className={debateRounds === n ? "active-cli" : ""}
+                          aria-pressed={debateRounds === n}
+                          onClick={() => setDebateRounds(n)}
+                          title={`Each agent speaks ${n + 1} times, then one concludes`}
+                        >
+                          {n}
+                        </button>
+                      ))}
+                    </div>
                     <div className="popover-label">Run agents via</div>
                     <div className="driver-toggle">
                       {(["auto", "cli", "mcp"] as const).map((t) => (

@@ -38,8 +38,14 @@ export interface CanonicalEvent {
     compactedUpToSeqId?: number;
     attachments?: AttachmentInfo[];
     outputFiles?: AttachmentInfo[]; // Files the agent changed or linked to, previewable next to its reply
+    debate?: DebateTurn; // Set on messages that belong to a debate
     isolatedRun?: boolean; // Delegated task that ran outside the agent's own CLI conversation
   };
+}
+
+export interface DebateTurn {
+  phase: "opening" | "rebuttal" | "conclusion";
+  round?: number; // Rebuttal round, from 1
 }
 
 export type DriverKind = "api" | "cli" | "mcp";
@@ -266,6 +272,7 @@ export interface SendMessageRequest {
   targetAgentIds?: string[];
   scopesByAgent?: Record<string, string[]>;
   useWorktrees?: boolean;
+  debateRounds?: number; // Rebuttal rounds (1-3) when several agents are called; 0 or absent: no debate
   transport?: DispatchTransport;
   attachments?: AttachmentInfo[];
 }

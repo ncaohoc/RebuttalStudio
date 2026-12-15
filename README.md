@@ -12,6 +12,7 @@
 ## Key features
 
 - **One group chat for all agents.** Mention `@claude`, `@agy` or `@codex` and they answer in the same conversation. Each agent shows whether it is thinking, working (and on what) or replying, with the elapsed time.
+- **Debate.** Call two or more agents, such as `@claude @codex tabs or spaces?`, and they each give an opinion, answer each other's arguments in turn, and then the Manager (or the first agent called) writes a conclusion. Files are not changed during a debate. It takes more runs than parallel answers: 5 instead of 2 for two agents. Use the **Debate** button to turn it off, and **More** to choose 1 to 3 rebuttal rounds. Messages with file scopes, private messages and **Worktrees on** never start a debate.
 - **Shared context without MCP.** A SQLite event store (`node:sqlite`) is the single source of truth. CLI agents receive only the messages they have not seen yet, and attachments are sent in full only once. API agents get the full role-mapped history.
 - **Parallel work without overwrites.** Give agents separate scopes (`@claude [src/api/**] ... @codex [src/ui/**] ...`). When two or more CLI agents may edit at the same time, each gets its own Git worktree; review and merge the results in the Git tab. The studio warns you when files outside an agent's scope change.
 - **Files and images in the chat.** Files an agent creates or edits appear under its message. Click one to view it without leaving the app.
@@ -33,7 +34,7 @@ The button under the message box controls this. It returns to **Ask first** each
 Limits to know about:
 
 - In Auto-approve, Claude Code and Antigravity can edit files, but their own settings may still refuse shell commands. Run those in the built-in terminal.
-- Read-only is enforced for Claude Code, Antigravity and Codex. The Codex flags have not been tested against a real Codex CLI yet. Gemini CLI, Qwen Code and custom CLIs are only *asked* not to edit, and the studio warns you if files change anyway.
+- Read-only is enforced for Claude Code, Antigravity and Codex. The Codex flags have not been tested against a real Codex CLI yet. Gemini CLI, Qwen Code and custom CLIs are only *asked* not to edit, in debates too, and the studio warns you if files change anyway.
 
 ## Install on Windows
 

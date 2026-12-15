@@ -1,6 +1,6 @@
 import React from "react";
 import { EyeOff, FileText, FolderOpen, Share2, Wrench } from "lucide-react";
-import type { AttachmentInfo, CanonicalEvent } from "@hivemind/shared";
+import type { AttachmentInfo, CanonicalEvent, DebateTurn } from "@hivemind/shared";
 import { api } from "../api";
 import { Avatar } from "./Avatar";
 import { MarkdownView } from "./MarkdownView";
@@ -14,6 +14,10 @@ interface Props {
 }
 
 const MAX_CHIPS = 4;
+
+function debateLabel({ phase, round }: DebateTurn): string {
+  return phase === "opening" ? "Opening" : phase === "rebuttal" ? `Rebuttal ${round}` : "Conclusion";
+}
 
 const formatTime = (iso: string) =>
   new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
@@ -117,6 +121,11 @@ export const EventCard: React.FC<Props> = ({ event, agentColor, continued, onTog
         <header className="chat-header">
           {!isUser && !continued && <strong>{event.actorName}</strong>}
           {isPrivate && <span className="badge badge-private">Private</span>}
+          {event.metadata?.debate && (
+            <span className={`badge ${event.metadata.debate.phase === "conclusion" ? "badge-shared" : "badge-cli"}`}>
+              {debateLabel(event.metadata.debate)}
+            </span>
+          )}
           {event.type === "checkpoint_summary" && <span className="badge badge-shared">Checkpoint</span>}
           {event.metadata?.worktreeBranch && (
             <span className="badge badge-cli" title="Git branch holding this agent's edits until you merge it">

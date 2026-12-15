@@ -59,7 +59,10 @@ function parseRateLimitHeaders(headers: Headers): Partial<UsageSample> {
   };
 }
 
+const READ_ONLY_TOOLS = new Set(["read_file", "list_files"]);
+
 function getAllToolDefs(ctx: ApiRunContext): ToolDefinition[] {
+  if (ctx.readOnly) return WORKSPACE_TOOLS.filter((t) => READ_ONLY_TOOLS.has(t.name));
   const mcpTools: ToolDefinition[] = (ctx.mcpHost?.listAllTools() ?? []).map((t) => ({
     name: t.qualifiedName,
     description: `[MCP:${t.serverName}] ${t.description}`,
@@ -73,6 +76,9 @@ async function runToolWithGate(
   toolName: string,
   args: Record<string, unknown>
 ): Promise<{ output: string; filesChanged?: string[] }> {
+  if (ctx.readOnly && !READ_ONLY_TOOLS.has(toolName)) {
+    return { output: `Error: "${toolName}" is not available in a read-only run.` };
+  }
   if (ctx.approvalGate) {
     const approved = await ctx.approvalGate.requestApproval({
       sessionId: ctx.sessionId,
