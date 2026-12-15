@@ -10,6 +10,7 @@ import type {
   FileLockInfo,
   McpServerConfig,
   McpServerStatus,
+  ProjectAgentRole,
   ProjectInfo,
   SendMessageRequest,
   SessionInfo,
@@ -52,6 +53,26 @@ export const api = {
   deleteProject: (projectId: string) =>
     jsonFetch<{ ok: boolean }>(`/api/projects/${encodeURIComponent(projectId)}`, {
       method: "DELETE",
+    }),
+  listProjectRoles: (projectId: string) =>
+    jsonFetch<{ roles: ProjectAgentRole[] }>(`/api/projects/${encodeURIComponent(projectId)}/roles`),
+  upsertProjectRole: (
+    projectId: string,
+    role: { agentId: string; roleFlag: string; model?: string; effort?: "low" | "medium" | "high"; scopes?: string[] }
+  ) =>
+    jsonFetch<{ role: ProjectAgentRole }>(`/api/projects/${encodeURIComponent(projectId)}/roles`, {
+      method: "PUT",
+      body: JSON.stringify(role),
+    }),
+  setManagerAgent: (agentId: string | null) =>
+    jsonFetch<{ agents: AgentConfig[] }>("/api/agents/manager", {
+      method: "POST",
+      body: JSON.stringify({ agentId }),
+    }),
+  stopAllRuns: () =>
+    jsonFetch<{ stopped: number }>("/api/runs/stop", {
+      method: "POST",
+      body: JSON.stringify({}),
     }),
   listSessions: (projectId?: string) =>
     jsonFetch<{ sessions: SessionInfo[] }>(

@@ -3,6 +3,7 @@ import {
   Activity,
   Check,
   Code2,
+  Crown,
   Download,
   Eye,
   EyeOff,
@@ -19,6 +20,7 @@ import {
   Share2,
   ShieldAlert,
   Sparkles,
+  Square,
   Trash2,
   Wrench,
   X,
@@ -33,9 +35,11 @@ import type {
   CanonicalEvent,
   DispatchTransport,
   DriverKind,
+  EffortLevel,
   EventVisibility,
   FileLockInfo,
   McpServerStatus,
+  ProjectAgentRole,
   ProjectInfo,
   ServerWsMessage,
   SessionInfo,
@@ -44,6 +48,25 @@ import type {
 } from "@hivemind/shared";
 import { api, createWsUrl } from "./api";
 import { AgentModal } from "./components/AgentModal";
+import { MarkdownView } from "./components/MarkdownView";
+
+function formatResetCountdown(resetsAt: string | undefined, nowMs: number): string {
+  if (!resetsAt) return "";
+  const target = Date.parse(resetsAt);
+  if (Number.isNaN(target)) return "";
+  const diffMs = target - nowMs;
+  if (diffMs <= 0) return "Đã reset, chờ cập nhật";
+  const totalMin = Math.ceil(diffMs / 60_000);
+  const days = Math.floor(totalMin / 1440);
+  const hours = Math.floor((totalMin % 1440) / 60);
+  const mins = totalMin % 60;
+  const clock = new Date(target).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  if (days > 0) {
+    const weekday = new Date(target).toLocaleDateString("vi-VN", { weekday: "short" });
+    return `Reset ${weekday}, ${clock}`;
+  }
+  return `Reset sau ${hours > 0 ? `${hours}h ` : ""}${mins}m (${clock})`;
+}
 
 interface StreamLane {
   runId: string;
@@ -58,6 +81,8 @@ type RightTab = "gemini" | "usage" | "mcp" | "git" | "context";
 export const App: React.FC = () => {
   const [projects, setProjects] = useState<ProjectInfo[]>([]);
   const [activeProjectId, setActiveProjectId] = useState<string>("");
+  const [projectRoles, setProjectRoles] = useState<Record<string, ProjectAgentRole>>({});
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [sessions, setSessions] = useState<SessionInfo[]>([]);
   const [activeSessionId, setActiveSessionId] = useState<string>("");
   const [events, setEvents] = useState<CanonicalEvent[]>([]);
@@ -101,7 +126,30 @@ export const App: React.FC = () => {
 
   const threadEndRef = useRef<HTMLDivElement>(null);
   const geminiHostRef = useRef<HTMLDivElement>(null);
+  const activeSessionIdRef = useRef(activeSessionId);
+  const agentsRef = useRef(agents);
+  activeSessionIdRef.current = activeSessionId;
+  agentsRef.current = agents;
   const isDesktop = Boolean(window.hivemindDesktop?.isDesktop);
+
+  // Client-side countdown ticker (every 30s, zero API calls)
+  useEffect(() => {
+    const id = setInterval(() => setNowMs(Date.now()), 30_000);
+    return () => clearInterval(id);
+  }, []);
+
+  // Load saved Project Role Flags whenever activeProjectId changes
+  useEffect(() => {
+    if (!activeProjectId) return;
+    api
+      .listProjectRoles(activeProjectId)
+      .then(({ roles }) => {
+        const map: Record<string, ProjectAgentRole> = {};
+        for (const r of roles) map[r.agentId] = r;
+        setProjectRoles(map);
+      })
+      .catch(() => {});
+  }, [activeProjectId]);
 
   const activeProject = useMemo(
     () => projects.find((p) => p.id === activeProjectId) ?? null,
@@ -177,9 +225,10 @@ export const App: React.FC = () => {
     })().catch((err) => console.error("Bootstrap error:", err));
   }, []);
 
-  // Session-scoped data
+  // Session-scoped data (clear stale stream lanes when switching thread)
   useEffect(() => {
     if (!activeSessionId) return;
+    setLanes({});
     (async () => {
       const [{ events: evs }, { summaries }, { skills: sks }, { worktrees: wts }] = await Promise.all([
         api.listEvents(activeSessionId),
@@ -194,70 +243,95 @@ export const App: React.FC = () => {
     })().catch(console.error);
   }, [activeSessionId]);
 
-  // WebSocket live updates
+  // Auto-reconnecting WebSocket (stable connection — does not reconnect when agents change)
   useEffect(() => {
-    const ws = new WebSocket(createWsUrl());
-    ws.onmessage = (ev) => {
-      try {
-        const msg = JSON.parse(ev.data) as ServerWsMessage;
-        if (msg.type === "event_created") {
-          setEvents((prev) =>
-            msg.event.sessionId === activeSessionId
-              ? [...prev.filter((e) => e.seqId !== msg.event.seqId), msg.event]
-              : prev
-          );
-        } else if (msg.type === "event_updated") {
-          setEvents((prev) => prev.map((e) => (e.seqId === msg.event.seqId ? msg.event : e)));
-        } else if (msg.type === "agent_state") {
-          setAgentStates((prev) => ({ ...prev, [msg.state.agentId]: msg.state }));
-        } else if (msg.type === "availability_updated") {
-          const map: Record<string, AgentAvailability> = {};
-          for (const av of msg.availability) map[av.agentId] = av;
-          setAvailabilityMap(map);
-        } else if (msg.type === "agent_stream_chunk") {
-          if (msg.sessionId !== activeSessionId) return;
-          setLanes((prev) => {
-            const cur = prev[msg.runId] ?? {
-              runId: msg.runId,
-              agentId: msg.agentId,
-              agentName: msg.agentName,
-              text: "",
-            };
-            return { ...prev, [msg.runId]: { ...cur, text: cur.text + msg.chunk } };
-          });
-        } else if (msg.type === "agent_stream_done") {
-          setLanes((prev) => {
-            const copy = { ...prev };
-            if (msg.error) {
-              copy[msg.runId] = {
+    let closed = false;
+    let ws: WebSocket | null = null;
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const connect = () => {
+      if (closed) return;
+      ws = new WebSocket(createWsUrl());
+      ws.onmessage = (ev) => {
+        try {
+          const msg = JSON.parse(ev.data) as ServerWsMessage;
+          const curSession = activeSessionIdRef.current;
+          if (msg.type === "event_created") {
+            setEvents((prev) =>
+              msg.event.sessionId === curSession
+                ? [...prev.filter((e) => e.seqId !== msg.event.seqId), msg.event]
+                : prev
+            );
+            // Refresh project roles if Manager just dispatched workers
+            if (msg.event.actorId === "system" && msg.event.actorName === "Manager Dispatch" && activeProjectId) {
+              api.listProjectRoles(activeProjectId).then(({ roles }) => {
+                const map: Record<string, ProjectAgentRole> = {};
+                for (const r of roles) map[r.agentId] = r;
+                setProjectRoles(map);
+              }).catch(() => {});
+            }
+          } else if (msg.type === "event_updated") {
+            setEvents((prev) => prev.map((e) => (e.seqId === msg.event.seqId ? msg.event : e)));
+          } else if (msg.type === "agent_state") {
+            setAgentStates((prev) => ({ ...prev, [msg.state.agentId]: msg.state }));
+          } else if (msg.type === "availability_updated") {
+            const map: Record<string, AgentAvailability> = {};
+            for (const av of msg.availability) map[av.agentId] = av;
+            setAvailabilityMap(map);
+          } else if (msg.type === "agent_stream_chunk") {
+            if (msg.sessionId !== curSession) return;
+            setLanes((prev) => {
+              const cur = prev[msg.runId] ?? {
                 runId: msg.runId,
                 agentId: msg.agentId,
-                agentName: agents.find((a) => a.id === msg.agentId)?.name ?? msg.agentId,
-                text: copy[msg.runId]?.text ?? "",
-                error: msg.error,
+                agentName: msg.agentName,
+                text: "",
               };
-            } else {
-              delete copy[msg.runId];
-            }
-            return copy;
-          });
-        } else if (msg.type === "locks_updated") {
-          setLocks(msg.locks);
-        } else if (msg.type === "usage_updated") {
-          setUsageSummaries(msg.summaries);
-        } else if (msg.type === "mcp_updated") {
-          setMcpServers(msg.servers);
-        } else if (msg.type === "approval_requested") {
-          setPendingApprovals((prev) => [...prev.filter((p) => p.id !== msg.approval.id), msg.approval]);
-        } else if (msg.type === "approval_resolved") {
-          setPendingApprovals((prev) => prev.filter((p) => p.id !== msg.approval.id));
+              return { ...prev, [msg.runId]: { ...cur, text: cur.text + msg.chunk } };
+            });
+          } else if (msg.type === "agent_stream_done") {
+            setLanes((prev) => {
+              const copy = { ...prev };
+              if (msg.error) {
+                copy[msg.runId] = {
+                  runId: msg.runId,
+                  agentId: msg.agentId,
+                  agentName: agentsRef.current.find((a) => a.id === msg.agentId)?.name ?? msg.agentId,
+                  text: copy[msg.runId]?.text ?? "",
+                  error: msg.error,
+                };
+              } else {
+                delete copy[msg.runId];
+              }
+              return copy;
+            });
+          } else if (msg.type === "locks_updated") {
+            setLocks(msg.locks);
+          } else if (msg.type === "usage_updated") {
+            setUsageSummaries(msg.summaries);
+          } else if (msg.type === "mcp_updated") {
+            setMcpServers(msg.servers);
+          } else if (msg.type === "approval_requested") {
+            setPendingApprovals((prev) => [...prev.filter((p) => p.id !== msg.approval.id), msg.approval]);
+          } else if (msg.type === "approval_resolved") {
+            setPendingApprovals((prev) => prev.filter((p) => p.id !== msg.approval.id));
+          }
+        } catch {
+          // ignore
         }
-      } catch {
-        // ignore
-      }
+      };
+      ws.onclose = () => {
+        if (!closed) retryTimer = setTimeout(connect, 2000);
+      };
     };
-    return () => ws.close();
-  }, [activeSessionId, agents]);
+
+    connect();
+    return () => {
+      closed = true;
+      if (retryTimer) clearTimeout(retryTimer);
+      ws?.close();
+    };
+  }, [activeProjectId]);
 
   useEffect(() => {
     threadEndRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -297,8 +371,35 @@ export const App: React.FC = () => {
       return;
     }
     const text = composerText.trim();
-    setComposerText("");
-    await api.sendMessage({ sessionId: activeSessionId, content: text, visibility, useWorktrees, transport });
+    try {
+      await api.sendMessage({ sessionId: activeSessionId, content: text, visibility, useWorktrees, transport });
+      // Fix P1: only clear composer AFTER sendMessage succeeds
+      setComposerText("");
+    } catch (err: unknown) {
+      notify(`Send failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  };
+
+  const handleToggleManager = async (agent: AgentConfig) => {
+    const avail = availabilityMap[agent.id];
+    if (!avail?.available) {
+      notify(`Cannot set ${agent.name} as Manager: ${avail?.reason ?? "Not available"}`);
+      return;
+    }
+    const nextId = agent.isManager ? null : agent.id;
+    const { agents: updated } = await api.setManagerAgent(nextId);
+    setAgents(updated);
+    notify(
+      nextId
+        ? `👑 ${agent.name} is now Manager — unmentioned requests go to it first to delegate tasks.`
+        : `Cleared Manager flag.`
+    );
+  };
+
+  const handleStopRuns = async () => {
+    const { stopped } = await api.stopAllRuns();
+    setLanes({});
+    notify(`Stopped ${stopped} active agent run(s).`);
   };
 
   const handleSwitchAgentDriver = async (agent: AgentConfig, nextDriver: DriverKind) => {
@@ -345,13 +446,23 @@ export const App: React.FC = () => {
     setAvailabilityMap((prev) => ({ ...prev, [res.agent.id]: res.availability }));
   };
 
-  const handleSaveAgent = async (agent: AgentConfig) => {
+  const handleSaveAgent = async (
+    agent: AgentConfig,
+    roleUpdate?: { roleFlag: string; model?: string; effort?: EffortLevel; scopes?: string[] }
+  ) => {
     const res = await api.upsertAgent(agent);
     setAgents((prev) => {
       const exists = prev.some((a) => a.id === res.agent.id);
       return exists ? prev.map((a) => (a.id === res.agent.id ? res.agent : a)) : [...prev, res.agent];
     });
     setAvailabilityMap((prev) => ({ ...prev, [res.agent.id]: res.availability }));
+    if (roleUpdate && activeProjectId) {
+      const { role } = await api.upsertProjectRole(activeProjectId, {
+        agentId: res.agent.id,
+        ...roleUpdate,
+      });
+      setProjectRoles((prev) => ({ ...prev, [role.agentId]: role }));
+    }
     const { summaries } = await api.getUsage(activeSessionId);
     setUsageSummaries(summaries);
   };
@@ -387,6 +498,14 @@ export const App: React.FC = () => {
   };
 
   const handleDeleteProject = async (projectId: string) => {
+    const target = projects.find((p) => p.id === projectId);
+    if (
+      !window.confirm(
+        `Xóa project "${target?.name ?? projectId}" khỏi HiveMindStudio?\nTất cả các thread hội thoại thuộc project này sẽ bị xóa (file code trên ổ đĩa vẫn giữ nguyên).`
+      )
+    ) {
+      return;
+    }
     await api.deleteProject(projectId);
     const { projects: pList } = await api.listProjects();
     setProjects(pList);
@@ -509,24 +628,27 @@ export const App: React.FC = () => {
           </button>
         </div>
 
-        {/* Live Usage Strip — ONLY shows available & enabled agents */}
+        {/* Live Usage Strip — Unified % used + Plan label */}
         <div className="usage-strip">
           {readyAgents.map((a) => {
             const u = usageByAgent[a.id];
-            const pct = u?.remainingPercent;
-            const pctColor =
-              pct === undefined ? "#cbd5e1" : pct > 40 ? "#10b981" : pct > 15 ? "#f59e0b" : "#f43f5e";
+            const used = u?.usedPercent;
+            const usedColor =
+              used === undefined ? "#cbd5e1" : used < 70 ? "#10b981" : used < 90 ? "#f59e0b" : "#f43f5e";
             return (
               <div
                 key={a.id}
                 className="usage-chip"
-                title={`${a.name} (${u?.source ?? "studio"}): ${u?.windowTotalTokens?.toLocaleString() ?? 0} tok in ${u?.windowHours ?? 5}h`}
+                title={`${a.name}${u?.planLabel ? ` [${u.planLabel}]` : ""}: ${u?.windowTotalTokens?.toLocaleString() ?? 0} tok (${u?.windowHours ?? 5}h)`}
               >
                 <span className="agent-dot" style={{ background: a.color }} />
-                <span>@{a.handle}</span>
-                <strong style={{ color: pctColor }}>
-                  {pct !== undefined
-                    ? `${pct}% left`
+                <span>
+                  {a.isManager ? "👑 " : ""}@{a.handle}
+                </span>
+                {u?.planLabel && <span style={{ color: "#94a3b8", fontSize: 10 }}>[{u.planLabel}]</span>}
+                <strong style={{ color: usedColor }}>
+                  {used !== undefined
+                    ? `${used}%${used >= 90 ? " ⚠" : ""}`
                     : `${(u?.windowTotalTokens ?? 0).toLocaleString()} tok`}
                 </strong>
               </div>
@@ -654,12 +776,19 @@ export const App: React.FC = () => {
               const avail = availabilityMap[agent.id];
               const isAvailable = avail?.available ?? false;
               const u = usageByAgent[agent.id];
-              const pct = u?.remainingPercent;
+              const used = u?.usedPercent;
+              const pRole = projectRoles[agent.id];
+              const roleLabel = pRole?.roleFlag || agent.roleFlag;
+              const effModel = pRole?.model || agent.model;
+              const effLevel = pRole?.effort || agent.effort;
               return (
                 <div
                   key={agent.id}
                   className="agent-card"
-                  style={{ opacity: isAvailable && agent.enabled ? 1 : 0.6 }}
+                  style={{
+                    opacity: isAvailable && agent.enabled ? 1 : 0.6,
+                    borderColor: agent.isManager ? "rgba(245, 158, 11, 0.7)" : undefined,
+                  }}
                   title={avail?.reason ?? "Checking availability..."}
                 >
                   <div className="agent-card-top">
@@ -695,7 +824,25 @@ export const App: React.FC = () => {
                         </div>
                       )}
                     </div>
-                    <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: 3 }}>
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        disabled={!isAvailable}
+                        style={{
+                          padding: "2px 4px",
+                          background: agent.isManager ? "rgba(245, 158, 11, 0.25)" : undefined,
+                          borderColor: agent.isManager ? "#f59e0b" : undefined,
+                        }}
+                        onClick={() => void handleToggleManager(agent)}
+                        title={
+                          agent.isManager
+                            ? "Manager Flag ON (click to clear)"
+                            : "Set as Manager (receives requests first and delegates to workers)"
+                        }
+                      >
+                        <Crown size={11} color={agent.isManager ? "#fbbf24" : "#64748b"} />
+                      </button>
                       <input
                         type="checkbox"
                         checked={isAvailable && agent.enabled}
@@ -711,12 +858,26 @@ export const App: React.FC = () => {
                         className="btn btn-sm"
                         style={{ padding: "2px 4px" }}
                         onClick={() => setEditingAgent(agent)}
-                        title="Configure agent, API key & quota"
+                        title="Configure role flag, model, effort, API key & quota"
                       >
                         <Settings size={11} />
                       </button>
                     </div>
                   </div>
+
+                  {/* Project Role Flag + Model + Effort strip */}
+                  {(agent.isManager || roleLabel || effModel) && (
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: 4, marginTop: 5 }}>
+                      {agent.isManager && <span className="badge badge-cli">👑 Manager</span>}
+                      {roleLabel && <span className="badge badge-private">{roleLabel}</span>}
+                      {effModel && (
+                        <span style={{ fontSize: 10, color: "#94a3b8" }}>
+                          {effModel}
+                          {effLevel ? ` · ${effLevel}` : ""}
+                        </span>
+                      )}
+                    </div>
+                  )}
 
                   <div
                     style={{
@@ -728,7 +889,10 @@ export const App: React.FC = () => {
                       gap: 4,
                     }}
                   >
-                    <span>@{agent.handle}</span>
+                    <span>
+                      @{agent.handle}
+                      {u?.planLabel ? ` · ${u.planLabel}` : ""}
+                    </span>
                     <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                       {!isAvailable
                         ? agent.driver === "cli"
@@ -738,8 +902,8 @@ export const App: React.FC = () => {
                           : "No API key"
                         : st?.status === "working"
                         ? "Working..."
-                        : pct !== undefined
-                        ? `${pct}% left`
+                        : used !== undefined
+                        ? `${used}% used`
                         : `${(u?.windowTotalTokens ?? 0).toLocaleString()} tok`}
                     </span>
                   </div>
@@ -764,13 +928,13 @@ export const App: React.FC = () => {
                     )
                   )}
 
-                  {isAvailable && pct !== undefined && (
+                  {isAvailable && used !== undefined && (
                     <div className="progress-track">
                       <div
                         className="progress-fill"
                         style={{
-                          width: `${pct}%`,
-                          background: pct > 40 ? "#10b981" : pct > 15 ? "#f59e0b" : "#f43f5e",
+                          width: `${Math.min(100, used)}%`,
+                          background: used < 70 ? "#10b981" : used < 90 ? "#f59e0b" : "#f43f5e",
                         }}
                       />
                     </div>
@@ -850,24 +1014,40 @@ export const App: React.FC = () => {
                     <span>{ev.visibility === "private" ? "Share" : "Hide"}</span>
                   </button>
                 </div>
-                <div className="event-content">{ev.content}</div>
+                <MarkdownView content={ev.content} />
               </div>
             ))}
 
-            {/* Parallel Streaming Lanes */}
+            {/* Parallel Streaming Lanes (dismissible error lanes) */}
             {Object.keys(lanes).length > 0 && (
               <div className="parallel-lanes">
                 {Object.values(lanes).map((lane) => (
                   <div key={lane.runId} className="lane-card">
-                    <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 6 }}>
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
                       <strong style={{ color: "#38bdf8" }}>{lane.agentName} (Live)</strong>
-                      <span style={{ fontSize: 11, color: lane.error ? "#f43f5e" : "#10b981" }}>
-                        {lane.error ? "Error" : "Streaming..."}
-                      </span>
+                      <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                        <span style={{ fontSize: 11, color: lane.error ? "#f43f5e" : "#10b981" }}>
+                          {lane.error ? "Error" : "Streaming..."}
+                        </span>
+                        {lane.error && (
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            style={{ padding: "1px 4px" }}
+                            onClick={() =>
+                              setLanes((prev) => {
+                                const c = { ...prev };
+                                delete c[lane.runId];
+                                return c;
+                              })
+                            }
+                          >
+                            <X size={10} />
+                          </button>
+                        )}
+                      </div>
                     </div>
-                    <div className="event-content" style={{ fontSize: 12 }}>
-                      {lane.error ? lane.error : lane.text || "..."}
-                    </div>
+                    <MarkdownView content={lane.error ? lane.error : lane.text || "..."} />
                   </div>
                 ))}
               </div>
@@ -1017,6 +1197,16 @@ export const App: React.FC = () => {
               <button className="btn btn-primary" style={{ height: 42, padding: "0 16px" }} onClick={handleSend}>
                 <Send size={14} /> Send
               </button>
+              {Object.values(lanes).some((l) => !l.error) && (
+                <button
+                  className="btn"
+                  style={{ height: 42, borderColor: "#f43f5e", color: "#fb7185" }}
+                  onClick={() => void handleStopRuns()}
+                  title="Stop all running agents"
+                >
+                  <Square size={13} /> Stop
+                </button>
+              )}
             </div>
           </div>
         </main>
@@ -1141,56 +1331,88 @@ export const App: React.FC = () => {
                       <RefreshCw size={11} /> Refresh
                     </button>
                   </div>
-                  {usageSummaries.map((u) => (
-                    <div key={u.agentId} className="agent-card" style={{ opacity: u.available ? 1 : 0.55 }}>
-                      <div className="agent-card-top">
-                        <strong>{u.agentName}</strong>
-                        <span className={`badge ${u.available ? "badge-shared" : "badge-cli"}`}>
-                          {!u.available
-                            ? "Unavailable"
-                            : u.remainingPercent !== undefined
-                            ? `${u.remainingPercent}% left`
-                            : u.source}
-                        </span>
-                      </div>
-                      <div style={{ fontSize: 11, color: "#cbd5e1", marginTop: 6, lineHeight: 1.6 }}>
-                        <div>
-                          Window ({u.windowHours}h): <strong>{u.windowTotalTokens.toLocaleString()}</strong> tok (In:{" "}
-                          {u.windowInputTokens.toLocaleString()} / Out: {u.windowOutputTokens.toLocaleString()})
+                  {usageSummaries.map((u) => {
+                    const fiveHrWin = u.quota?.windows.find((w) => w.kind === "five_hour");
+                    const weeklyWin = u.quota?.windows.find((w) => w.kind === "weekly");
+                    const barColor = (pct: number) => (pct < 70 ? "#10b981" : pct < 90 ? "#f59e0b" : "#f43f5e");
+                    return (
+                      <div key={u.agentId} className="agent-card" style={{ opacity: u.available ? 1 : 0.55 }}>
+                        <div className="agent-card-top">
+                          <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                            <strong>{u.agentName}</strong>
+                            {u.planLabel && <span className="badge badge-private">{u.planLabel}</span>}
+                          </div>
+                          <span className={`badge ${u.available ? "badge-shared" : "badge-cli"}`}>
+                            {!u.available
+                              ? "Unavailable"
+                              : u.usedPercent !== undefined
+                              ? `${u.usedPercent}% used`
+                              : u.source}
+                          </span>
                         </div>
-                        <div>
-                          Cache Read: <strong>{u.windowCacheReadTokens.toLocaleString()}</strong> tok | Reqs:{" "}
-                          <strong>{u.windowRequests}</strong> | Cost: <strong>${u.windowCostUsd.toFixed(4)}</strong>
-                        </div>
-                        {u.localCliTokens > 0 && (
-                          <div style={{ color: "#38bdf8" }}>
-                            Detected from local CLI logs: {u.localCliTokens.toLocaleString()} tok
+
+                        {u.available && fiveHrWin && fiveHrWin.usedPercent !== undefined && (
+                          <div style={{ marginTop: 8 }}>
+                            <div style={{ display: "flex", justifyContent: "space-between", fontSize: 11 }}>
+                              <span>5 giờ</span>
+                              <strong>{fiveHrWin.usedPercent}%</strong>
+                              <span style={{ color: "#94a3b8", fontSize: 10 }}>
+                                {formatResetCountdown(fiveHrWin.resetsAt, nowMs)}
+                              </span>
+                            </div>
+                            <div className="progress-track">
+                              <div
+                                className="progress-fill"
+                                style={{
+                                  width: `${Math.min(100, fiveHrWin.usedPercent)}%`,
+                                  background: barColor(fiveHrWin.usedPercent),
+                                }}
+                              />
+                            </div>
                           </div>
                         )}
-                        {u.rateLimitRemainingTokens !== undefined && (
-                          <div style={{ color: "#10b981" }}>
-                            Provider Rate-Limit Left: {u.rateLimitRemainingTokens.toLocaleString()} tok
+
+                        {u.available && weeklyWin && weeklyWin.usedPercent !== undefined && (
+                          <div style={{ marginTop: 6 }}>
+                            <div style={{ display: "flex", justifyContent: "space-between", fontSize: 11 }}>
+                              <span>Tuần (7 ngày)</span>
+                              <strong>{weeklyWin.usedPercent}%</strong>
+                              <span style={{ color: "#94a3b8", fontSize: 10 }}>
+                                {formatResetCountdown(weeklyWin.resetsAt, nowMs)}
+                              </span>
+                            </div>
+                            <div className="progress-track">
+                              <div
+                                className="progress-fill"
+                                style={{
+                                  width: `${Math.min(100, weeklyWin.usedPercent)}%`,
+                                  background: barColor(weeklyWin.usedPercent),
+                                }}
+                              />
+                            </div>
                           </div>
                         )}
-                      </div>
-                      {u.available && u.remainingPercent !== undefined && (
-                        <div className="progress-track">
-                          <div
-                            className="progress-fill"
-                            style={{
-                              width: `${u.remainingPercent}%`,
-                              background:
-                                u.remainingPercent > 40
-                                  ? "#10b981"
-                                  : u.remainingPercent > 15
-                                  ? "#f59e0b"
-                                  : "#f43f5e",
-                            }}
-                          />
+
+                        <div style={{ fontSize: 11, color: "#cbd5e1", marginTop: 7, lineHeight: 1.55 }}>
+                          <div>
+                            {u.windowHours}h: <strong>{u.windowTotalTokens.toLocaleString()}</strong> tok | Tuần:{" "}
+                            <strong>{u.weeklyTokens.toLocaleString()}</strong> tok
+                          </div>
+                          <div>
+                            Cache: <strong>{u.windowCacheReadTokens.toLocaleString()}</strong> | Reqs:{" "}
+                            <strong>{u.windowRequests}</strong> | Giá:{" "}
+                            <strong>{u.windowCostUsd !== null ? `$${u.windowCostUsd.toFixed(4)}` : "Chưa có giá"}</strong>
+                          </div>
+                          {u.rateLimitResetAt && (
+                            <div style={{ color: "#38bdf8", fontSize: 10 }}>
+                              API Rate-Limit: {u.rateLimitRemainingTokens?.toLocaleString() ?? "?"} tok ·{" "}
+                              {formatResetCountdown(u.rateLimitResetAt, nowMs)}
+                            </div>
+                          )}
                         </div>
-                      )}
-                    </div>
-                  ))}
+                      </div>
+                    );
+                  })}
                 </>
               )}
 
@@ -1341,6 +1563,13 @@ export const App: React.FC = () => {
                               <button
                                 className="btn btn-sm"
                                 onClick={async () => {
+                                  if (
+                                    !window.confirm(
+                                      `Xóa worktree "${wt.branch}"? Mọi thay đổi chưa merge trong worktree này sẽ bị mất.`
+                                    )
+                                  ) {
+                                    return;
+                                  }
                                   await api.removeWorktree(activeSessionId, wt.path, wt.branch);
                                   await refreshWorktrees();
                                   notify(`Removed worktree ${wt.branch}`);
@@ -1397,6 +1626,7 @@ export const App: React.FC = () => {
       {editingAgent !== null && (
         <AgentModal
           initial={editingAgent === "new" ? undefined : editingAgent}
+          projectRole={editingAgent === "new" ? undefined : projectRoles[editingAgent.id]}
           onClose={() => setEditingAgent(null)}
           onSave={handleSaveAgent}
         />

@@ -19,6 +19,26 @@ function resolveApiKey(agent: ApiRunContext["agent"]): string {
   }
 }
 
+function normalizeResetHeader(raw: string | null): string | undefined {
+  if (!raw?.trim()) return undefined;
+  const trimmed = raw.trim();
+  const parsed = Date.parse(trimmed);
+  if (!Number.isNaN(parsed)) return new Date(parsed).toISOString();
+  // Parse OpenAI relative durations like "6m0s", "1h2m3s", "450ms"
+  let totalMs = 0;
+  const regex = /(\d+(?:\.\d+)?)(ms|s|m|h)/g;
+  let m: RegExpExecArray | null;
+  while ((m = regex.exec(trimmed)) !== null) {
+    const val = Number(m[1]);
+    const unit = m[2];
+    if (unit === "ms") totalMs += val;
+    else if (unit === "s") totalMs += val * 1000;
+    else if (unit === "m") totalMs += val * 60_000;
+    else if (unit === "h") totalMs += val * 3_600_000;
+  }
+  return totalMs > 0 ? new Date(Date.now() + totalMs).toISOString() : undefined;
+}
+
 function parseRateLimitHeaders(headers: Headers): Partial<UsageSample> {
   const remTokens =
     headers.get("anthropic-ratelimit-tokens-remaining") ??
@@ -26,7 +46,7 @@ function parseRateLimitHeaders(headers: Headers): Partial<UsageSample> {
   const remReqs =
     headers.get("anthropic-ratelimit-requests-remaining") ??
     headers.get("x-ratelimit-remaining-requests");
-  const resetAt =
+  const resetRaw =
     headers.get("anthropic-ratelimit-tokens-reset") ??
     headers.get("x-ratelimit-reset-tokens") ??
     headers.get("x-ratelimit-reset-requests");
@@ -34,7 +54,7 @@ function parseRateLimitHeaders(headers: Headers): Partial<UsageSample> {
   return {
     rateLimitRemainingTokens: remTokens ? Number(remTokens) : undefined,
     rateLimitRemainingRequests: remReqs ? Number(remReqs) : undefined,
-    rateLimitResetAt: resetAt ?? undefined,
+    rateLimitResetAt: normalizeResetHeader(resetRaw),
   };
 }
 
@@ -102,6 +122,7 @@ async function runAnthropic(ctx: ApiRunContext, apiKey: string): Promise<DriverR
   for (let step = 0; step < 6; step++) {
     const res = await fetch(`${baseUrl}/v1/messages`, {
       method: "POST",
+      signal: ctx.signal,
       headers: {
         "content-type": "application/json",
         "x-api-key": apiKey,
@@ -212,6 +233,7 @@ async function runOpenAiCompatible(ctx: ApiRunContext, apiKey: string): Promise<
 
     const res = await fetch(`${baseUrl}/chat/completions`, {
       method: "POST",
+      signal: ctx.signal,
       headers,
       body: JSON.stringify({ model, messages, tools }),
     });
@@ -298,6 +320,7 @@ async function runGeminiApi(ctx: ApiRunContext, apiKey: string): Promise<DriverR
 
   const res = await fetch(`${baseUrl}/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`, {
     method: "POST",
+    signal: ctx.signal,
     headers: { "content-type": "application/json" },
     body: JSON.stringify({
       systemInstruction: { parts: [{ text: ctx.compiled.systemPrompt }] },

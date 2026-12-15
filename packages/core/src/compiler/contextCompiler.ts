@@ -1,4 +1,11 @@
-import type { AgentConfig, CanonicalEvent, SkillSummary } from "@hivemind/shared";
+import type {
+  AgentConfig,
+  CanonicalEvent,
+  DelegationTask,
+  EffortLevel,
+  ProjectAgentRole,
+  SkillSummary,
+} from "@hivemind/shared";
 
 export interface CompiledMessage {
   role: "user" | "assistant";
@@ -161,8 +168,10 @@ export function compileForApiAgent(params: {
 }
 
 /**
- * Compile Delta Injection block for CLI Harness Agents (claude, codex, gemini, agy).
- * Only injects events strictly newer than `lastSeenSeqId` up to `snapshotSeqId`.
+ * Compile Delta Injection block for CLI Harness Agents (claude, codex, gemini, qwen, agy).
+ * - Fix P0 #5: If `hasCliSession` is false (e.g. Codex/Gemini/Qwen/Agy or first Claude turn),
+ *   includes full visible context since the latest checkpoint_summary so the CLI never loses memory.
+ * - If `hasCliSession` is true (e.g. Claude with --resume), injects only events strictly newer than `lastSeenSeqId`.
  */
 export function compileDeltaForCliAgent(params: {
   agent: AgentConfig;
@@ -171,25 +180,38 @@ export function compileDeltaForCliAgent(params: {
   snapshotSeqId: number;
   taskPrompt: string;
   scopes?: string[];
+  hasCliSession?: boolean;
+  managerWorkers?: AgentConfig[];
+  projectRoles?: ProjectAgentRole[];
 }): CompiledCliDelta {
-  const visible = filterVisibleEvents(params.events, params.agent.id, params.snapshotSeqId);
-  const deltaEvents = visible.filter(
-    (e) => e.seqId > params.lastSeenSeqId && e.actorId !== params.agent.id
-  );
+  const allVisible = filterVisibleEvents(params.events, params.agent.id, params.snapshotSeqId);
+
+  let latestCheckpointIdx = -1;
+  for (let i = allVisible.length - 1; i >= 0; i--) {
+    if (allVisible[i].type === "checkpoint_summary") {
+      latestCheckpointIdx = i;
+      break;
+    }
+  }
+  const sinceCheckpoint = latestCheckpointIdx >= 0 ? allVisible.slice(latestCheckpointIdx) : allVisible;
+
+  const contextEvents = params.hasCliSession
+    ? sinceCheckpoint.filter((e) => e.seqId > params.lastSeenSeqId && e.actorId !== params.agent.id)
+    : sinceCheckpoint.filter((e) => e.seqId < params.snapshotSeqId);
 
   const sections: string[] = [];
 
-  if (deltaEvents.length > 0) {
-    const deltaLines = deltaEvents.map((e) => {
-      if (e.actorId === "user") {
-        return `[User #${e.seqId}]: ${e.content}`;
-      }
+  if (contextEvents.length > 0) {
+    const lines = contextEvents.map((e) => {
+      if (e.actorId === "user") return `[User #${e.seqId}]: ${e.content}`;
+      if (e.actorId === params.agent.id) return `[You (${e.actorName}) #${e.seqId}]: ${e.content}`;
       return summarizeForeignEvent(e);
     });
+    const tag = params.hasCliSession ? "hivemind_shared_context_delta" : "hivemind_shared_context";
     sections.push(
-      `<hivemind_shared_context_delta from_seq="${params.lastSeenSeqId + 1}" to_seq="${params.snapshotSeqId}">\n` +
-        deltaLines.join("\n\n") +
-        `\n</hivemind_shared_context_delta>`
+      `<${tag} from_seq="${contextEvents[0].seqId}" to_seq="${params.snapshotSeqId}">\n` +
+        lines.join("\n\n") +
+        `\n</${tag}>`
     );
   }
 
@@ -199,14 +221,82 @@ export function compileDeltaForCliAgent(params: {
     );
   }
 
+  if (params.managerWorkers && params.managerWorkers.length > 0) {
+    sections.push(buildManagerDelegationAppendix(params.managerWorkers, params.projectRoles));
+  }
+
   sections.push(`[CURRENT TASK FOR @${params.agent.handle}]:\n${params.taskPrompt}`);
 
   return {
     promptText: sections.join("\n\n"),
-    fromSeqId: params.lastSeenSeqId + 1,
+    fromSeqId: contextEvents[0]?.seqId ?? params.lastSeenSeqId + 1,
     toSeqId: params.snapshotSeqId,
-    deltaCount: deltaEvents.length,
+    deltaCount: contextEvents.length,
   };
+}
+
+/**
+ * Manager Orchestration: instructs the Manager agent how to delegate scoped sub-tasks
+ * to peer workers so workers only consume tokens for their assigned slice.
+ */
+export function buildManagerDelegationAppendix(
+  workers: AgentConfig[],
+  projectRoles: ProjectAgentRole[] = []
+): string {
+  const roleByAgent = new Map(projectRoles.map((r) => [r.agentId, r]));
+  const roster = workers
+    .map((w) => {
+      const r = roleByAgent.get(w.id);
+      const roleInfo = r
+        ? ` | Saved Role: [${r.roleFlag}]${r.model ? ` model=${r.model}` : ""}${r.effort ? ` effort=${r.effort}` : ""}`
+        : "";
+      return `- @${w.handle} (${w.name}, ${w.driver.toUpperCase()}${roleInfo})`;
+    })
+    .join("\n");
+  return [
+    `[MANAGER ROLE — LEAD ORCHESTRATOR]`,
+    `You hold the Manager flag. You received this user request FIRST so peer workers spend 0 tokens unless you delegate to them.`,
+    `Available peer workers (and any remembered project role flags):`,
+    roster,
+    `Evaluate the request. If it is simple, answer directly. If it should be split across peer workers, recommend the best agent + roleFlag + model + effort + scopes for each slice in a fenced \`hivemind-delegate\` JSON block at the end of your response:`,
+    "```hivemind-delegate",
+    `[`,
+    `  { "agent": "${workers[0]?.handle ?? "codex"}", "roleFlag": "Backend", "model": "opus", "effort": "medium", "scopes": ["src/api/**"], "task": "Specific self-contained sub-task" }`,
+    `]`,
+    "```",
+    `HiveMindStudio will remember each worker's roleFlag/model/effort across this project and run them in parallel with ONLY their own sub-task (minimal tokens).`,
+  ].join("\n");
+}
+
+export function parseDelegationTasks(text: string): DelegationTask[] {
+  const match = text.match(/```hivemind-delegate\s*\r?\n([\s\S]*?)```/i);
+  if (!match) return [];
+  try {
+    const parsed = JSON.parse(match[1].trim()) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === "object"))
+      .map((item) => {
+        const rawEffort = String(item.effort ?? "").toLowerCase();
+        const effort: EffortLevel | undefined =
+          rawEffort === "low" || rawEffort === "medium" || rawEffort === "high"
+            ? rawEffort
+            : undefined;
+        return {
+          agent: String(item.agent ?? "").replace(/^@/, "").trim(),
+          task: String(item.task ?? "").trim(),
+          roleFlag: item.roleFlag ? String(item.roleFlag).trim() : undefined,
+          model: item.model ? String(item.model).trim() : undefined,
+          effort,
+          scopes: Array.isArray(item.scopes)
+            ? item.scopes.map((s) => String(s).trim()).filter(Boolean)
+            : undefined,
+        };
+      })
+      .filter((t) => Boolean(t.agent && t.task));
+  } catch {
+    return [];
+  }
 }
 
 /**

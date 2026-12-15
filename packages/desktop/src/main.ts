@@ -103,9 +103,24 @@ ipcMain.handle("hivemind:paste-to-gemini", async (_event, text: string) => {
   geminiView?.webContents.focus();
 });
 
-app.whenReady().then(() => {
-  void createStudioWindow();
-});
+const gotLock = app.requestSingleInstanceLock();
+if (!gotLock) {
+  app.quit();
+} else {
+  app.on("second-instance", () => {
+    if (mainWindow) {
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.focus();
+    }
+  });
+
+  app.whenReady().then(() => {
+    createStudioWindow().catch((err) => {
+      dialog.showErrorBox("HiveMindStudio failed to start", err instanceof Error ? err.message : String(err));
+      app.quit();
+    });
+  });
+}
 
 app.on("window-all-closed", () => {
   if (process.platform !== "darwin") {

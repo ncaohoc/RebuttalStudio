@@ -3,10 +3,13 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import type {
+  AccountQuota,
   AgentConfig,
   CanonicalEvent,
+  EffortLevel,
   EventType,
   EventVisibility,
+  ProjectAgentRole,
   ProjectInfo,
   SessionInfo,
   UsageSample,
@@ -104,6 +107,25 @@ export class EventStore {
 
       CREATE INDEX IF NOT EXISTS idx_usage_agent_time
         ON usage_records(agent_id, timestamp);
+
+      CREATE TABLE IF NOT EXISTS quota_snapshots (
+        agent_id TEXT PRIMARY KEY,
+        plan_label TEXT,
+        windows_json TEXT NOT NULL,
+        source TEXT NOT NULL,
+        observed_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS project_agent_roles (
+        project_id TEXT NOT NULL,
+        agent_id TEXT NOT NULL,
+        role_flag TEXT NOT NULL,
+        model TEXT,
+        effort TEXT,
+        scopes_json TEXT,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (project_id, agent_id)
+      );
     `);
 
     // Safe migration for existing DBs that predate projects/project_id
@@ -529,6 +551,101 @@ export class EventStore {
         r.rate_limit_remaining_requests !== null ? Number(r.rate_limit_remaining_requests) : null,
       rateLimitResetAt: r.rate_limit_reset_at ? String(r.rate_limit_reset_at) : null,
     }));
+  }
+
+  // --- Project Agent Roles (remembered across all threads in a project) ---
+  listProjectRoles(projectId: string): ProjectAgentRole[] {
+    const rows = this.db
+      .prepare(
+        `SELECT project_id, agent_id, role_flag, model, effort, scopes_json, updated_at
+         FROM project_agent_roles WHERE project_id = ?`
+      )
+      .all(projectId) as Array<{
+      project_id: string;
+      agent_id: string;
+      role_flag: string;
+      model: string | null;
+      effort: EffortLevel | null;
+      scopes_json: string | null;
+      updated_at: string;
+    }>;
+    return rows.map((r) => ({
+      projectId: r.project_id,
+      agentId: r.agent_id,
+      roleFlag: r.role_flag,
+      model: r.model ?? undefined,
+      effort: r.effort ?? undefined,
+      scopes: r.scopes_json ? JSON.parse(r.scopes_json) : undefined,
+      updatedAt: r.updated_at,
+    }));
+  }
+
+  upsertProjectRole(role: Omit<ProjectAgentRole, "updatedAt">): ProjectAgentRole {
+    const now = new Date().toISOString();
+    this.db
+      .prepare(
+        `INSERT INTO project_agent_roles (project_id, agent_id, role_flag, model, effort, scopes_json, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(project_id, agent_id) DO UPDATE SET
+           role_flag = excluded.role_flag,
+           model = COALESCE(excluded.model, project_agent_roles.model),
+           effort = COALESCE(excluded.effort, project_agent_roles.effort),
+           scopes_json = COALESCE(excluded.scopes_json, project_agent_roles.scopes_json),
+           updated_at = excluded.updated_at`
+      )
+      .run(
+        role.projectId,
+        role.agentId,
+        role.roleFlag,
+        role.model ?? null,
+        role.effort ?? null,
+        role.scopes ? JSON.stringify(role.scopes) : null,
+        now
+      );
+    return { ...role, updatedAt: now };
+  }
+
+  // --- Quota Snapshots (persisted Plan + 5h/Weekly Windows + Reset Time) ---
+  saveQuotaSnapshot(quota: AccountQuota): void {
+    this.db
+      .prepare(
+        `INSERT INTO quota_snapshots (agent_id, plan_label, windows_json, source, observed_at)
+         VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(agent_id) DO UPDATE SET
+           plan_label = COALESCE(excluded.plan_label, quota_snapshots.plan_label),
+           windows_json = excluded.windows_json,
+           source = excluded.source,
+           observed_at = excluded.observed_at`
+      )
+      .run(
+        quota.agentId,
+        quota.planLabel ?? null,
+        JSON.stringify(quota.windows),
+        quota.source,
+        quota.observedAt ?? new Date().toISOString()
+      );
+  }
+
+  getQuotaSnapshot(agentId: string): AccountQuota | null {
+    const r = this.db
+      .prepare(`SELECT agent_id, plan_label, windows_json, source, observed_at FROM quota_snapshots WHERE agent_id = ?`)
+      .get(agentId) as
+      | {
+          agent_id: string;
+          plan_label: string | null;
+          windows_json: string;
+          source: AccountQuota["source"];
+          observed_at: string;
+        }
+      | undefined;
+    if (!r) return null;
+    return {
+      agentId: r.agent_id,
+      planLabel: r.plan_label ?? undefined,
+      windows: JSON.parse(r.windows_json),
+      source: r.source,
+      observedAt: r.observed_at,
+    };
   }
 
   // --- Human-readable Blackboard projection (.hivemind/thread.md) ---

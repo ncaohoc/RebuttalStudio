@@ -42,8 +42,22 @@ export async function startHiveServer(options: StartServerOptions = {}) {
 
   const app = Fastify({ logger: false });
 
-  await app.register(cors, { origin: true });
+  // Fix P0 #1: Restrict CORS to localhost origins only (blocks arbitrary websites from calling local APIs)
+  await app.register(cors, {
+    origin: (origin, cb) => {
+      if (!origin || /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin)) {
+        cb(null, true);
+      } else {
+        cb(new Error("Forbidden origin"), false);
+      }
+    },
+  });
   await app.register(websocket);
+
+  app.addHook("onClose", async () => {
+    orchestrator.stopAllRuns();
+    orchestrator.mcpHost.closeAll();
+  });
 
   const clients = new Set<WsSocket>();
   orchestrator.on("ws", (msg: ServerWsMessage) => {
@@ -69,6 +83,24 @@ export async function startHiveServer(options: StartServerOptions = {}) {
     orchestrator.deleteProject(req.params.id);
     return { ok: true };
   });
+
+  app.get<{ Params: { id: string } }>("/api/projects/:id/roles", async (req) => ({
+    roles: orchestrator.listProjectRoles(req.params.id),
+  }));
+
+  app.put<{
+    Params: { id: string };
+    Body: { agentId: string; roleFlag: string; model?: string; effort?: "low" | "medium" | "high"; scopes?: string[] };
+  }>("/api/projects/:id/roles", async (req) => ({
+    role: orchestrator.upsertProjectRole({
+      projectId: req.params.id,
+      agentId: req.body.agentId,
+      roleFlag: req.body.roleFlag,
+      model: req.body.model,
+      effort: req.body.effort,
+      scopes: req.body.scopes,
+    }),
+  }));
 
   // --- Sessions ---
   app.get<{ Querystring: { projectId?: string } }>("/api/sessions", async (req) => ({
@@ -142,7 +174,7 @@ export async function startHiveServer(options: StartServerOptions = {}) {
 
   // --- Agents & Availability Doctor ---
   app.get<{ Querystring: { sessionId?: string } }>("/api/agents", async (req) => ({
-    agents: orchestrator.listAgents(),
+    agents: orchestrator.listPublicAgents(),
     states: orchestrator.getAgentStates(req.query.sessionId),
     availability: orchestrator.listAvailability(),
   }));
@@ -150,7 +182,7 @@ export async function startHiveServer(options: StartServerOptions = {}) {
   app.post<{ Querystring: { sessionId?: string } }>("/api/agents/rescan", async (req) => {
     const availability = await orchestrator.refreshAvailability(true);
     return {
-      agents: orchestrator.listAgents(),
+      agents: orchestrator.listPublicAgents(),
       states: orchestrator.getAgentStates(req.query.sessionId),
       availability,
       summaries: orchestrator.getUsageSummaries(req.query.sessionId),
@@ -163,12 +195,20 @@ export async function startHiveServer(options: StartServerOptions = {}) {
       const result = await orchestrator.installAgentCli(req.params.id);
       return {
         ...result,
-        agents: orchestrator.listAgents(),
+        agents: orchestrator.listPublicAgents(),
         availability: orchestrator.listAvailability(),
         summaries: orchestrator.getUsageSummaries(req.query.sessionId),
       };
     }
   );
+
+  app.post<{ Body: { agentId: string | null } }>("/api/agents/manager", async (req) => ({
+    agents: orchestrator.setManagerAgent(req.body?.agentId ?? null),
+  }));
+
+  app.post("/api/runs/stop", async () => ({
+    stopped: orchestrator.stopAllRuns(),
+  }));
 
   app.put<{ Body: AgentConfig }>("/api/agents", async (req) => {
     return orchestrator.upsertAgent(req.body);

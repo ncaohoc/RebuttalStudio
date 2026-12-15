@@ -33,6 +33,7 @@ export interface CanonicalEvent {
 
 export type DriverKind = "api" | "cli" | "mcp";
 export type DispatchTransport = "auto" | "cli" | "mcp";
+export type EffortLevel = "low" | "medium" | "high";
 export type ApiProvider = "openai" | "anthropic" | "gemini" | "openai-compatible";
 export type CliPreset = "claude" | "codex" | "gemini" | "qwen" | "agy" | "custom";
 export type ApprovalPolicy = "auto" | "ask";
@@ -43,12 +44,14 @@ export interface AgentConfig {
   handle: string;
   color: string;
   enabled: boolean;
+  isManager?: boolean; // Lead agent that receives unmentioned prompts first and delegates to workers
   driver: DriverKind;
   // API fields
   provider?: ApiProvider;
   model?: string;
   baseUrl?: string;
   apiKey?: string;
+  hasApiKey?: boolean; // Masked indicator returned by server instead of raw apiKey
   apiKeyEnv?: string;
   // CLI fields
   cliPreset?: CliPreset;
@@ -57,9 +60,12 @@ export interface AgentConfig {
   // MCP Agent fields (when calling agent via MCP)
   mcpServerName?: string;
   mcpToolName?: string;
-  mcpPromptArg?: string; // default "prompt"
-  // Shared
+  mcpPromptArg?: string;
+  // Shared & Quota/Plan
   systemPrompt?: string;
+  roleFlag?: string; // Default role badge (overridden per-project in ProjectAgentRole)
+  effort?: EffortLevel; // low | medium | high
+  planLabel?: string; // e.g. "Max", "Pro", "Plus", "Free"
   quotaCeilingTokens?: number;
   quotaCeilingUsd?: number;
   quotaWindowHours?: number;
@@ -112,28 +118,66 @@ export interface UsageSample {
   rateLimitResetAt?: string;
 }
 
+export interface QuotaWindow {
+  kind: "five_hour" | "weekly" | "other";
+  windowMinutes?: number;
+  usedPercent?: number; // 0-100+
+  resetsAt?: string; // ISO UTC
+}
+
+export interface AccountQuota {
+  agentId: string;
+  planLabel?: string;
+  windows: QuotaWindow[];
+  source: "provider" | "manual_estimate" | "unavailable";
+  observedAt?: string;
+}
+
 export interface AgentUsageSummary {
   agentId: string;
   agentName: string;
   driver: DriverKind;
   available: boolean;
   source: "studio" | "local_cli_logs" | "combined";
+  planLabel?: string;
+  quota?: AccountQuota;
   windowHours: number;
   windowInputTokens: number;
   windowOutputTokens: number;
   windowCacheReadTokens: number;
   windowTotalTokens: number;
-  windowCostUsd: number;
+  windowCostUsd: number | null; // null = pricing unknown for model
   windowRequests: number;
   localCliTokens: number;
+  weeklyTokens: number;
   totalSessionTokens: number;
-  totalSessionCostUsd: number;
+  totalSessionCostUsd: number | null;
   quotaCeilingTokens?: number;
   quotaCeilingUsd?: number;
-  remainingPercent?: number; // Only present when available && ceiling configured
+  usedPercent?: number; // Unified "% used" (0-100)
+  remainingPercent?: number; // Kept for backwards compatibility
   rateLimitRemainingTokens?: number;
   rateLimitResetAt?: string;
   lastUpdatedAt?: string;
+}
+
+export interface ProjectAgentRole {
+  projectId: string;
+  agentId: string;
+  roleFlag: string;
+  model?: string;
+  effort?: EffortLevel;
+  scopes?: string[];
+  updatedAt: string;
+}
+
+export interface DelegationTask {
+  agent: string; // handle or id
+  task: string;
+  roleFlag?: string;
+  model?: string;
+  effort?: EffortLevel;
+  scopes?: string[];
 }
 
 export interface FileLockInfo {

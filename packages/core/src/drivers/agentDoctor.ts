@@ -30,12 +30,21 @@ export async function installCliForAgent(agent: AgentConfig): Promise<{ ok: bool
       output: `Auto-install is not supported for preset "${agent.cliPreset ?? agent.name}". Install it manually and click Scan.`,
     };
   }
-  const npmBin = process.platform === "win32" ? "npm.cmd" : "npm";
   try {
-    const { stdout, stderr } = await execFileAsync(npmBin, ["install", "-g", pkg], {
-      timeout: 180_000,
-      maxBuffer: 4 * 1024 * 1024,
-    });
+    // Fix P0 #3: On Windows, execFile("npm.cmd") throws EINVAL on Node 22+/26 without shell.
+    // Run npm-cli.js directly via process.execPath when available, else shell with fixed allowlisted pkg.
+    const npmCliJs = path.join(path.dirname(process.execPath), "node_modules", "npm", "bin", "npm-cli.js");
+    const { stdout, stderr } =
+      process.platform === "win32" && fs.existsSync(npmCliJs)
+        ? await execFileAsync(process.execPath, [npmCliJs, "install", "-g", pkg], {
+            timeout: 180_000,
+            maxBuffer: 4 * 1024 * 1024,
+          })
+        : await execFileAsync(process.platform === "win32" ? "npm.cmd" : "npm", ["install", "-g", pkg], {
+            shell: process.platform === "win32",
+            timeout: 180_000,
+            maxBuffer: 4 * 1024 * 1024,
+          });
     return { ok: true, output: [stdout, stderr].filter(Boolean).join("\n").trim() || `Installed ${pkg}` };
   } catch (err: unknown) {
     const e = err as { stdout?: string; stderr?: string; message?: string };

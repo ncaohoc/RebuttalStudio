@@ -14,6 +14,7 @@ import type {
   ImportExternalReplyRequest,
   McpServerConfig,
   McpServerStatus,
+  ProjectAgentRole,
   ProjectInfo,
   SendMessageRequest,
   ServerWsMessage,
@@ -27,8 +28,10 @@ import { discoverSkills } from "./capabilities/skillsLoader.js";
 import {
   buildCompactionSummary,
   buildGeminiContextBrief,
+  buildManagerDelegationAppendix,
   compileDeltaForCliAgent,
   compileForApiAgent,
+  parseDelegationTasks,
 } from "./compiler/contextCompiler.js";
 import {
   checkAgentAvailability,
@@ -139,6 +142,7 @@ export class HiveOrchestrator extends EventEmitter {
   public readonly approvalGate: ApprovalGate;
   private runtimeStates = new Map<string, AgentRuntimeState>();
   private availabilityMap = new Map<string, AgentAvailability>();
+  private activeRuns = new Map<string, AbortController>();
 
   constructor(dbPath: string) {
     super();
@@ -210,13 +214,21 @@ export class HiveOrchestrator extends EventEmitter {
   }
 
   openProject(workspacePath: string, name?: string): ProjectInfo {
-    const project = this.store.createOrGetProject(workspacePath, name);
-    void this.mcpHost.syncAndConnect(project.path);
-    return project;
+    // Fix P0 #7: Do NOT auto-spawn untrusted workspace .hivemind/mcp.json on open.
+    // Users explicitly click "Sync" in the MCP tab when they trust the workspace.
+    return this.store.createOrGetProject(workspacePath, name);
   }
 
   deleteProject(projectId: string): void {
     this.store.deleteProject(projectId);
+  }
+
+  listProjectRoles(projectId: string): ProjectAgentRole[] {
+    return this.store.listProjectRoles(projectId);
+  }
+
+  upsertProjectRole(role: Omit<ProjectAgentRole, "updatedAt">): ProjectAgentRole {
+    return this.store.upsertProjectRole(role);
   }
 
   // --- Sessions ---
@@ -242,17 +254,64 @@ export class HiveOrchestrator extends EventEmitter {
     return this.store.listAgents();
   }
 
+  /** Mask raw apiKey before sending to UI / HTTP clients (Fix P0 #1) */
+  listPublicAgents(): AgentConfig[] {
+    return this.store.listAgents().map((a) => ({
+      ...a,
+      hasApiKey: Boolean(a.apiKey?.trim()),
+      apiKey: undefined,
+    }));
+  }
+
   async upsertAgent(agent: AgentConfig): Promise<{ agent: AgentConfig; availability: AgentAvailability }> {
-    const availability = await checkAgentAvailability(agent, this.mcpHost.listStatuses());
-    this.availabilityMap.set(agent.id, availability);
-    // Enforce: unavailable agents cannot be ticked/enabled
-    const sanitized: AgentConfig = {
+    const existing = this.store.listAgents().find((a) => a.id === agent.id);
+    // Preserve stored apiKey if UI omitted it (masked)
+    const merged: AgentConfig = {
       ...agent,
-      enabled: availability.available ? agent.enabled : false,
+      apiKey: agent.apiKey !== undefined ? agent.apiKey : existing?.apiKey,
+      hasApiKey: undefined,
     };
+    const availability = await checkAgentAvailability(merged, this.mcpHost.listStatuses());
+    this.availabilityMap.set(merged.id, availability);
+    const sanitized: AgentConfig = {
+      ...merged,
+      enabled: availability.available ? merged.enabled : false,
+      isManager: availability.available ? Boolean(merged.isManager) : false,
+    };
+    if (sanitized.isManager) {
+      // Ensure only 1 agent holds the Manager flag at a time
+      for (const other of this.store.listAgents()) {
+        if (other.id !== sanitized.id && other.isManager) {
+          this.store.upsertAgent({ ...other, isManager: false });
+        }
+      }
+    }
     this.store.upsertAgent(sanitized);
     this.broadcast({ type: "availability_updated", availability: this.listAvailability() });
-    return { agent: sanitized, availability };
+    return {
+      agent: { ...sanitized, hasApiKey: Boolean(sanitized.apiKey?.trim()), apiKey: undefined },
+      availability,
+    };
+  }
+
+  setManagerAgent(agentId: string | null): AgentConfig[] {
+    for (const a of this.store.listAgents()) {
+      const next = agentId !== null && a.id === agentId && (this.availabilityMap.get(a.id)?.available ?? false);
+      if (Boolean(a.isManager) !== next) {
+        this.store.upsertAgent({ ...a, isManager: next, enabled: next ? true : a.enabled });
+      }
+    }
+    return this.listPublicAgents();
+  }
+
+  stopAllRuns(): number {
+    let count = 0;
+    for (const [runId, ctrl] of this.activeRuns.entries()) {
+      ctrl.abort();
+      this.activeRuns.delete(runId);
+      count++;
+    }
+    return count;
   }
 
   deleteAgent(agentId: string): void {
@@ -493,6 +552,11 @@ export class HiveOrchestrator extends EventEmitter {
     }
 
     if (matched.size > 0) return Array.from(matched.values());
+
+    // Manager Mode: if no explicit @mention was given, route ONLY to the Manager agent first!
+    const manager = readyAgents.find((a) => a.isManager);
+    if (manager) return [{ agent: manager }];
+
     return readyAgents.length > 0 ? [{ agent: readyAgents[0] }] : [];
   }
 
@@ -503,6 +567,7 @@ export class HiveOrchestrator extends EventEmitter {
     const session = this.store.getSession(req.sessionId);
     if (!session) throw new Error(`Session not found: ${req.sessionId}`);
 
+    const hasExplicitMention = /@[a-zA-Z0-9_-]+/.test(req.content) || Boolean(req.targetAgentIds?.length);
     const targets = this.resolveTargets(req.content, req.targetAgentIds, req.scopesByAgent);
     const visibility: EventVisibility = req.visibility ?? "shared";
 
@@ -521,6 +586,16 @@ export class HiveOrchestrator extends EventEmitter {
     const useWorktrees = Boolean(req.useWorktrees) && targets.length > 1;
     const transport: DispatchTransport = req.transport ?? "auto";
 
+    // Check if this turn is routed to the Manager agent for Lead-Worker delegation
+    const readyAgents = this.store
+      .listAgents()
+      .filter((a) => a.enabled && (this.availabilityMap.get(a.id)?.available ?? false));
+    const isManagerTurn =
+      !hasExplicitMention && targets.length === 1 && Boolean(targets[0].agent.isManager);
+    const managerWorkers = isManagerTurn
+      ? readyAgents.filter((a) => a.id !== targets[0].agent.id)
+      : undefined;
+
     void Promise.allSettled(
       targets.map(({ agent, scopes }) =>
         this.runSingleAgent({
@@ -532,6 +607,8 @@ export class HiveOrchestrator extends EventEmitter {
           scopes,
           useWorktree: useWorktrees,
           transport,
+          managerWorkers,
+          allowWorktreeOnDelegation: Boolean(req.useWorktrees),
         })
       )
     );
@@ -551,53 +628,61 @@ export class HiveOrchestrator extends EventEmitter {
     scopes?: string[];
     useWorktree?: boolean;
     transport?: DispatchTransport;
+    managerWorkers?: AgentConfig[];
+    allowWorktreeOnDelegation?: boolean;
+    focusedTaskOnly?: boolean;
   }): Promise<void> {
-    const { session, agent, snapshotSeqId, taskPrompt, visibility, scopes, useWorktree, transport } = params;
+    const {
+      session,
+      agent,
+      snapshotSeqId,
+      taskPrompt,
+      visibility,
+      scopes,
+      useWorktree,
+      transport,
+      managerWorkers,
+      allowWorktreeOnDelegation,
+      focusedTaskOnly,
+    } = params;
     const runId = crypto.randomUUID();
+    const abortCtrl = new AbortController();
+    this.activeRuns.set(runId, abortCtrl);
     const acquiredLockIds: string[] = [];
 
     let executionPath = session.workspacePath;
     let worktreeBranch: string | undefined;
 
-    if (useWorktree) {
-      try {
+    try {
+      if (useWorktree) {
+        // Fix P1: Never silently fall back to main workspace without locks when worktree creation fails
         const wt = await createWorktree(session.workspacePath, agent.handle);
         executionPath = wt.path;
         worktreeBranch = wt.branch;
-      } catch {
-        // Fallback to main workspace if not a git repo
-      }
-    } else if (scopes && scopes.length > 0) {
-      for (const pattern of scopes) {
-        const res = this.lockManager.acquire({
-          agentId: agent.id,
-          agentName: agent.name,
-          pattern,
-          mode: "write",
-        });
-        if (!res.ok) {
-          const errMsg = `Scope conflict on "${pattern}" — already locked by ${res.conflictWith.agentName} (${res.conflictWith.pattern}).`;
-          this.broadcast({
-            type: "agent_stream_done",
-            sessionId: session.id,
+      } else if (scopes && scopes.length > 0) {
+        for (const pattern of scopes) {
+          const res = this.lockManager.acquire({
             agentId: agent.id,
-            runId,
-            error: errMsg,
+            agentName: agent.name,
+            pattern,
+            mode: "write",
           });
-          return;
+          if (!res.ok) {
+            throw new Error(
+              `Scope conflict on "${pattern}" — already locked by ${res.conflictWith.agentName} (${res.conflictWith.pattern}).`
+            );
+          }
+          acquiredLockIds.push(res.lockId);
         }
-        acquiredLockIds.push(res.lockId);
       }
-    }
 
-    this.setAgentState(session.id, agent.id, {
-      status: "working",
-      currentTask: taskPrompt.slice(0, 120),
-      activeScopes: worktreeBranch ? [`worktree:${worktreeBranch}`] : scopes,
-      lastError: undefined,
-    });
+      this.setAgentState(session.id, agent.id, {
+        status: "working",
+        currentTask: taskPrompt.slice(0, 120),
+        activeScopes: worktreeBranch ? [`worktree:${worktreeBranch}`] : scopes,
+        lastError: undefined,
+      });
 
-    try {
       const events = this.store.listEvents(session.id);
       const skills = discoverSkills(executionPath);
       const callbacks = {
@@ -644,40 +729,60 @@ export class HiveOrchestrator extends EventEmitter {
           ? "cli"
           : agent.driver;
 
+      const projectRoles = session.projectId ? this.store.listProjectRoles(session.projectId) : [];
+      const savedRole = projectRoles.find((r) => r.agentId === agent.id);
+      const effectiveAgent: AgentConfig = {
+        ...agent,
+        model: savedRole?.model || agent.model,
+        effort: savedRole?.effort || agent.effort,
+        roleFlag: savedRole?.roleFlag || agent.roleFlag,
+      };
+
       const result =
         effectiveDriver === "api"
           ? await runApiAgent({
               sessionId: session.id,
-              agent,
-              compiled: compileForApiAgent({
-                agent,
-                events,
-                workspacePath: executionPath,
-                skills,
-                snapshotSeqId,
-                scopes: worktreeBranch ? undefined : scopes,
-              }),
+              agent: effectiveAgent,
+              compiled: (() => {
+                const compiled = compileForApiAgent({
+                  agent: effectiveAgent,
+                  events: focusedTaskOnly ? [] : events,
+                  workspacePath: executionPath,
+                  skills,
+                  snapshotSeqId,
+                  scopes: worktreeBranch ? undefined : scopes,
+                  extraUserPrompt: focusedTaskOnly ? taskPrompt : undefined,
+                });
+                if (managerWorkers && managerWorkers.length > 0) {
+                  compiled.systemPrompt += `\n\n${buildManagerDelegationAppendix(managerWorkers, projectRoles)}`;
+                }
+                return compiled;
+              })(),
               workspacePath: executionPath,
               skills,
               lockManager: this.lockManager,
               mcpHost: this.mcpHost,
               approvalGate: this.approvalGate,
               scopes: worktreeBranch ? undefined : scopes,
+              signal: abortCtrl.signal,
               callbacks,
             })
           : effectiveDriver === "mcp"
           ? await (() => {
               const cursor = this.store.getAgentCursor(session.id, agent.id);
               const delta = compileDeltaForCliAgent({
-                agent,
-                events,
+                agent: effectiveAgent,
+                events: focusedTaskOnly ? [] : events,
                 lastSeenSeqId: cursor.lastSeenSeqId,
                 snapshotSeqId,
                 taskPrompt,
                 scopes: worktreeBranch ? undefined : scopes,
+                hasCliSession: false,
+                managerWorkers,
+                projectRoles,
               });
               return runMcpAgent({
-                agent,
+                agent: effectiveAgent,
                 delta,
                 workspacePath: executionPath,
                 mcpHost: this.mcpHost,
@@ -686,23 +791,31 @@ export class HiveOrchestrator extends EventEmitter {
             })()
           : await (() => {
               const cursor = this.store.getAgentCursor(session.id, agent.id);
+              const hasCliSession = agent.cliPreset === "claude" && Boolean(cursor.cliSessionId);
               const delta = compileDeltaForCliAgent({
-                agent,
-                events,
+                agent: effectiveAgent,
+                events: focusedTaskOnly ? [] : events,
                 lastSeenSeqId: cursor.lastSeenSeqId,
                 snapshotSeqId,
                 taskPrompt,
                 scopes: worktreeBranch ? undefined : scopes,
+                hasCliSession,
+                managerWorkers,
+                projectRoles,
               });
               return runCliAgent({
-                agent,
+                agent: effectiveAgent,
                 delta,
                 workspacePath: executionPath,
                 cliSessionId: cursor.cliSessionId,
+                signal: abortCtrl.signal,
                 callbacks,
               });
             })();
 
+      if (result.quotaWindows?.length) {
+        this.usageTracker.saveProviderQuota(agent.id, result.quotaWindows);
+      }
       if (result.usage) {
         this.usageTracker.record(session.id, agent, result.usage);
         this.broadcast({
@@ -727,7 +840,8 @@ export class HiveOrchestrator extends EventEmitter {
         },
       });
 
-      this.store.updateAgentCursor(session.id, agent.id, agentEvent.seqId, result.cliSessionId);
+      // Fix P0 #4: Advance cursor to snapshotSeqId (NOT agentEvent.seqId) so parallel peers' replies aren't skipped!
+      this.store.updateAgentCursor(session.id, agent.id, snapshotSeqId, result.cliSessionId);
       this.broadcast({ type: "event_created", event: agentEvent });
       this.broadcast({
         type: "agent_stream_done",
@@ -742,6 +856,85 @@ export class HiveOrchestrator extends EventEmitter {
         currentTask: undefined,
         activeScopes: undefined,
       });
+
+      // Manager Delegation: if Manager emitted a ```hivemind-delegate``` block, dispatch workers in parallel!
+      if (managerWorkers && managerWorkers.length > 0) {
+        const delegations = parseDelegationTasks(result.text);
+        if (delegations.length > 0) {
+          const workerTargets = delegations
+            .map((d) => {
+              const worker = managerWorkers.find(
+                (w) =>
+                  w.handle.toLowerCase() === d.agent.toLowerCase() ||
+                  w.id.toLowerCase() === d.agent.toLowerCase()
+              );
+              if (!worker) return null;
+              // Persist Manager-assigned roleFlag, model, effort, scopes for the whole project!
+              if (session.projectId && (d.roleFlag || d.model || d.effort)) {
+                this.store.upsertProjectRole({
+                  projectId: session.projectId,
+                  agentId: worker.id,
+                  roleFlag: d.roleFlag || worker.roleFlag || "Worker",
+                  model: d.model,
+                  effort: d.effort,
+                  scopes: d.scopes,
+                });
+              }
+              return {
+                worker: {
+                  ...worker,
+                  model: d.model || worker.model,
+                  effort: d.effort || worker.effort,
+                  roleFlag: d.roleFlag || worker.roleFlag,
+                },
+                task: d.task,
+                scopes: d.scopes,
+                roleFlag: d.roleFlag,
+                model: d.model,
+                effort: d.effort,
+              };
+            })
+            .filter((x): x is NonNullable<typeof x> => Boolean(x));
+
+          if (workerTargets.length > 0) {
+            const delegationNote = this.store.appendEvent({
+              sessionId: session.id,
+              actorId: "system",
+              actorName: "Manager Dispatch",
+              type: "system_note",
+              content:
+                `👑 ${agent.name} delegated ${workerTargets.length} task(s):\n` +
+                workerTargets
+                  .map(
+                    (wt) =>
+                      `- @${wt.worker.handle}${wt.roleFlag ? ` [Role: ${wt.roleFlag}]` : ""}${
+                        wt.model ? ` (${wt.model}${wt.effort ? ` / ${wt.effort}` : ""})` : ""
+                      }${wt.scopes?.length ? ` [${wt.scopes.join(", ")}]` : ""}: ${wt.task}`
+                  )
+                  .join("\n"),
+              visibility,
+            });
+            this.broadcast({ type: "event_created", event: delegationNote });
+
+            const workerSnapshot = delegationNote.seqId;
+            void Promise.allSettled(
+              workerTargets.map((wt) =>
+                this.runSingleAgent({
+                  session,
+                  agent: wt.worker,
+                  snapshotSeqId: workerSnapshot,
+                  taskPrompt: `[Delegated by Manager @${agent.handle}]:\n${wt.task}`,
+                  visibility,
+                  scopes: wt.scopes,
+                  useWorktree: Boolean(allowWorktreeOnDelegation) && workerTargets.length > 1,
+                  transport,
+                  focusedTaskOnly: true, // Token-saving: worker only reads its delegated task!
+                })
+              )
+            );
+          }
+        }
+      }
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
       this.setAgentState(session.id, agent.id, {
@@ -758,6 +951,7 @@ export class HiveOrchestrator extends EventEmitter {
         error: msg,
       });
     } finally {
+      this.activeRuns.delete(runId);
       for (const id of acquiredLockIds) {
         this.lockManager.release(id);
       }

@@ -1,4 +1,4 @@
-import type { AgentConfig, SkillSummary, UsageSample } from "@hivemind/shared";
+import type { AgentConfig, QuotaWindow, SkillSummary, UsageSample } from "@hivemind/shared";
 import type { ApprovalGate } from "../capabilities/approvalGate.js";
 import type { SharedMcpHost } from "../capabilities/mcpHost.js";
 import type { CompiledApiPrompt, CompiledCliDelta } from "../compiler/contextCompiler.js";
@@ -19,6 +19,7 @@ export interface DriverResult {
   usage?: UsageSample;
   cliSessionId?: string;
   filesChanged?: string[];
+  quotaWindows?: QuotaWindow[];
 }
 
 export interface ApiRunContext {
@@ -31,6 +32,7 @@ export interface ApiRunContext {
   mcpHost?: SharedMcpHost;
   approvalGate?: ApprovalGate;
   scopes?: string[];
+  signal?: AbortSignal;
   callbacks: DriverCallbacks;
 }
 
@@ -39,5 +41,6 @@ export interface CliRunContext {
   delta: CompiledCliDelta;
   workspacePath: string;
   cliSessionId?: string;
+  signal?: AbortSignal;
   callbacks: DriverCallbacks;
 }
