@@ -1,4 +1,6 @@
 import type { AgentConfig, SkillSummary, UsageSample } from "@hivemind/shared";
+import type { ApprovalGate } from "../capabilities/approvalGate.js";
+import type { SharedMcpHost } from "../capabilities/mcpHost.js";
 import type { CompiledApiPrompt, CompiledCliDelta } from "../compiler/contextCompiler.js";
 import type { LockManager } from "../workspace/lockManager.js";
 
@@ -20,11 +22,14 @@ export interface DriverResult {
 }
 
 export interface ApiRunContext {
+  sessionId: string;
   agent: AgentConfig;
   compiled: CompiledApiPrompt;
   workspacePath: string;
   skills: SkillSummary[];
   lockManager: LockManager;
+  mcpHost?: SharedMcpHost;
+  approvalGate?: ApprovalGate;
   scopes?: string[];
   callbacks: DriverCallbacks;
 }

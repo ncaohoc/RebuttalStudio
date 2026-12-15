@@ -58,5 +58,5 @@ npm run dev:web
 ## Roadmap
 
 - [x] **Phase 1**: Monorepo, SQLite Event Store, Context Compiler + Delta Injection, Hybrid CLI + API Drivers, Parallel Scope Locks, Usage Tracker, Electron Desktop Shell with Embedded Gemini Web.
-- [ ] **Phase 2**: Shared MCP Host (`@modelcontextprotocol/sdk`), Interactive Approval Gate for shell/file writes, Local CLI log scanner (`~/.claude/`, `~/.codex/`).
-- [ ] **Phase 3**: Parallel Git Worktrees + Diff Merge Viewer, Context Auto-Compaction, Windows `.exe` installer.
+- [x] **Phase 2**: Agent Doctor (auto-detect installed CLIs & API keys, lock unavailable checkboxes), Shared MCP Host (`stdio` JSON-RPC + `mcp.json`), Interactive Approval Gate (`ask`/`auto`), Local CLI Usage Log Scanner (`~/.claude/projects`, `~/.codex/sessions`).
+- [x] **Phase 3**: Parallel Git Worktrees + Diff/Merge UI, Context Compaction (`checkpoint_summary`), Electron Windows packaging config (`package:win`).

@@ -1,7 +1,7 @@
-import type { AgentConfig, AgentUsageSummary, UsageSample } from "@hivemind/shared";
+import type { AgentAvailability, AgentConfig, AgentUsageSummary, UsageSample } from "@hivemind/shared";
 import type { EventStore } from "../store/eventStore.js";
+import { scanLocalCliUsage } from "./localCliUsageScanner.js";
 
-// Approximate per-1M-token USD pricing for common models (user can inspect/override)
 const MODEL_PRICING: Array<{ match: RegExp; inputPer1M: number; outputPer1M: number; cacheReadPer1M: number }> = [
   { match: /claude-3-5-sonnet|claude-3-7-sonnet|claude-sonnet-4/i, inputPer1M: 3.0, outputPer1M: 15.0, cacheReadPer1M: 0.3 },
   { match: /claude-opus-4|claude-3-opus/i, inputPer1M: 15.0, outputPer1M: 75.0, cacheReadPer1M: 1.5 },
@@ -41,8 +41,13 @@ export class UsageTracker {
     });
   }
 
-  getSummaries(agents: AgentConfig[], currentSessionId?: string): AgentUsageSummary[] {
+  getSummaries(
+    agents: AgentConfig[],
+    availabilityMap: Map<string, AgentAvailability>,
+    currentSessionId?: string
+  ): AgentUsageSummary[] {
     return agents.map((agent) => {
+      const available = availabilityMap.get(agent.id)?.available ?? false;
       const windowHours = agent.quotaWindowHours ?? (agent.driver === "cli" ? 5 : 24);
       const sinceIso = new Date(Date.now() - windowHours * 3600 * 1000).toISOString();
 
@@ -51,18 +56,18 @@ export class UsageTracker {
         ? this.store.listUsageRows(agent.id).filter((r) => r.sessionId === currentSessionId)
         : [];
 
-      let windowInputTokens = 0;
-      let windowOutputTokens = 0;
-      let windowCacheReadTokens = 0;
+      let studioIn = 0;
+      let studioOut = 0;
+      let studioCacheRead = 0;
       let windowCostUsd = 0;
       let latestRateRemaining: number | undefined;
       let latestRateReset: string | undefined;
       let lastUpdatedAt: string | undefined;
 
       for (const r of windowRows) {
-        windowInputTokens += r.inputTokens;
-        windowOutputTokens += r.outputTokens;
-        windowCacheReadTokens += r.cacheReadTokens;
+        studioIn += r.inputTokens;
+        studioOut += r.outputTokens;
+        studioCacheRead += r.cacheReadTokens;
         windowCostUsd += r.costUsd;
         if (r.rateLimitRemainingTokens !== null) {
           latestRateRemaining = r.rateLimitRemainingTokens;
@@ -73,6 +78,34 @@ export class UsageTracker {
         lastUpdatedAt = r.timestamp;
       }
 
+      // Scan real local CLI logs (e.g. ~/.claude/projects, ~/.codex/sessions) if CLI is available
+      const localCli =
+        agent.driver === "cli" && available
+          ? scanLocalCliUsage(agent.cliPreset, windowHours)
+          : { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, requests: 0 };
+
+      const localCliTokens = localCli.inputTokens + localCli.outputTokens;
+      const studioTokens = studioIn + studioOut;
+
+      // Avoid double counting: CLI runs invoked via Studio also appear in local CLI logs,
+      // so take the max of local CLI logs vs Studio records for accurate window total.
+      const useLocal = localCliTokens > studioTokens;
+      const windowInputTokens = useLocal ? localCli.inputTokens : studioIn;
+      const windowOutputTokens = useLocal ? localCli.outputTokens : studioOut;
+      const windowCacheReadTokens = useLocal ? localCli.cacheReadTokens : studioCacheRead;
+      const windowTotalTokens = windowInputTokens + windowOutputTokens;
+      const windowRequests = Math.max(windowRows.length, localCli.requests);
+      const source: AgentUsageSummary["source"] =
+        localCliTokens > 0 && studioTokens > 0
+          ? "combined"
+          : localCliTokens > 0
+          ? "local_cli_logs"
+          : "studio";
+
+      if (localCli.lastUpdatedAt && (!lastUpdatedAt || localCli.lastUpdatedAt > lastUpdatedAt)) {
+        lastUpdatedAt = localCli.lastUpdatedAt;
+      }
+
       let totalSessionTokens = 0;
       let totalSessionCostUsd = 0;
       for (const r of allRows) {
@@ -80,32 +113,36 @@ export class UsageTracker {
         totalSessionCostUsd += r.costUsd;
       }
 
-      const windowTotalTokens = windowInputTokens + windowOutputTokens;
-
+      // Only compute % remaining when agent is available AND user explicitly configured a ceiling
       let remainingPercent: number | undefined;
-      if (agent.quotaCeilingUsd && agent.quotaCeilingUsd > 0) {
-        remainingPercent = Math.max(
-          0,
-          Math.min(100, Math.round((1 - windowCostUsd / agent.quotaCeilingUsd) * 100))
-        );
-      } else if (agent.quotaCeilingTokens && agent.quotaCeilingTokens > 0) {
-        remainingPercent = Math.max(
-          0,
-          Math.min(100, Math.round((1 - windowTotalTokens / agent.quotaCeilingTokens) * 100))
-        );
+      if (available) {
+        if (agent.quotaCeilingUsd && agent.quotaCeilingUsd > 0) {
+          remainingPercent = Math.max(
+            0,
+            Math.min(100, Math.round((1 - windowCostUsd / agent.quotaCeilingUsd) * 100))
+          );
+        } else if (agent.quotaCeilingTokens && agent.quotaCeilingTokens > 0) {
+          remainingPercent = Math.max(
+            0,
+            Math.min(100, Math.round((1 - windowTotalTokens / agent.quotaCeilingTokens) * 100))
+          );
+        }
       }
 
       return {
         agentId: agent.id,
         agentName: agent.name,
         driver: agent.driver,
+        available,
+        source,
         windowHours,
         windowInputTokens,
         windowOutputTokens,
         windowCacheReadTokens,
         windowTotalTokens,
         windowCostUsd,
-        windowRequests: windowRows.length,
+        windowRequests,
+        localCliTokens,
         totalSessionTokens,
         totalSessionCostUsd,
         quotaCeilingTokens: agent.quotaCeilingTokens,

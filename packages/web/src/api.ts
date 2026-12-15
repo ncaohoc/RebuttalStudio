@@ -1,13 +1,19 @@
 import type {
+  AgentAvailability,
   AgentConfig,
   AgentRuntimeState,
   AgentUsageSummary,
+  ApprovalPolicy,
+  ApprovalRequest,
   CanonicalEvent,
   EventVisibility,
   FileLockInfo,
+  McpServerConfig,
+  McpServerStatus,
   SendMessageRequest,
   SessionInfo,
   SkillSummary,
+  WorktreeInfo,
 } from "@hivemind/shared";
 
 export interface HiveMindDesktopBridge {
@@ -24,10 +30,8 @@ declare global {
   }
 }
 
-const API_BASE = "";
-
 async function jsonFetch<T>(url: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`${API_BASE}${url}`, {
+  const res = await fetch(url, {
     headers: { "content-type": "application/json", ...(init?.headers ?? {}) },
     ...init,
   });
@@ -49,6 +53,11 @@ export const api = {
       method: "PATCH",
       body: JSON.stringify({ workspacePath }),
     }),
+  compactSession: (sessionId: string) =>
+    jsonFetch<{ event: CanonicalEvent }>(`/api/sessions/${sessionId}/compact`, {
+      method: "POST",
+      body: JSON.stringify({}),
+    }),
   listEvents: (sessionId: string) =>
     jsonFetch<{ events: CanonicalEvent[] }>(`/api/sessions/${sessionId}/events`),
   sendMessage: (req: SendMessageRequest) =>
@@ -62,11 +71,23 @@ export const api = {
       body: JSON.stringify({ visibility }),
     }),
   listAgents: (sessionId?: string) =>
-    jsonFetch<{ agents: AgentConfig[]; states: AgentRuntimeState[] }>(
-      `/api/agents${sessionId ? `?sessionId=${encodeURIComponent(sessionId)}` : ""}`
-    ),
+    jsonFetch<{
+      agents: AgentConfig[];
+      states: AgentRuntimeState[];
+      availability: AgentAvailability[];
+    }>(`/api/agents${sessionId ? `?sessionId=${encodeURIComponent(sessionId)}` : ""}`),
+  rescanAgents: (sessionId?: string) =>
+    jsonFetch<{
+      agents: AgentConfig[];
+      states: AgentRuntimeState[];
+      availability: AgentAvailability[];
+      summaries: AgentUsageSummary[];
+    }>(`/api/agents/rescan${sessionId ? `?sessionId=${encodeURIComponent(sessionId)}` : ""}`, {
+      method: "POST",
+      body: JSON.stringify({}),
+    }),
   upsertAgent: (agent: AgentConfig) =>
-    jsonFetch<{ agent: AgentConfig }>("/api/agents", {
+    jsonFetch<{ agent: AgentConfig; availability: AgentAvailability }>("/api/agents", {
       method: "PUT",
       body: JSON.stringify(agent),
     }),
@@ -83,6 +104,60 @@ export const api = {
       `/api/skills${sessionId ? `?sessionId=${encodeURIComponent(sessionId)}` : ""}`
     ),
   listLocks: () => jsonFetch<{ locks: FileLockInfo[] }>("/api/locks"),
+
+  // MCP
+  listMcp: () => jsonFetch<{ servers: McpServerStatus[] }>("/api/mcp"),
+  syncMcp: (sessionId?: string) =>
+    jsonFetch<{ servers: McpServerStatus[] }>("/api/mcp/sync", {
+      method: "POST",
+      body: JSON.stringify({ sessionId }),
+    }),
+  addMcp: (cfg: McpServerConfig) =>
+    jsonFetch<{ servers: McpServerStatus[] }>("/api/mcp", {
+      method: "POST",
+      body: JSON.stringify(cfg),
+    }),
+  removeMcp: (name: string) =>
+    jsonFetch<{ servers: McpServerStatus[] }>(`/api/mcp/${encodeURIComponent(name)}`, {
+      method: "DELETE",
+    }),
+
+  // Approvals
+  getApprovals: () =>
+    jsonFetch<{ policy: ApprovalPolicy; pending: ApprovalRequest[] }>("/api/approvals"),
+  setApprovalPolicy: (policy: ApprovalPolicy) =>
+    jsonFetch<{ policy: ApprovalPolicy }>("/api/approvals/policy", {
+      method: "PATCH",
+      body: JSON.stringify({ policy }),
+    }),
+  resolveApproval: (id: string, approved: boolean) =>
+    jsonFetch<{ approval: ApprovalRequest | null }>(`/api/approvals/${id}/resolve`, {
+      method: "POST",
+      body: JSON.stringify({ approved }),
+    }),
+
+  // Worktrees
+  listWorktrees: (sessionId: string) =>
+    jsonFetch<{ worktrees: WorktreeInfo[] }>(`/api/sessions/${sessionId}/worktrees`),
+  createWorktree: (sessionId: string, name: string) =>
+    jsonFetch<{ worktree: WorktreeInfo }>(`/api/sessions/${sessionId}/worktrees`, {
+      method: "POST",
+      body: JSON.stringify({ name }),
+    }),
+  diffWorktree: (wtPath: string) =>
+    jsonFetch<{ diff: string }>(`/api/worktrees/diff?path=${encodeURIComponent(wtPath)}`),
+  mergeWorktree: (sessionId: string, worktreePath: string, branch: string) =>
+    jsonFetch<{ output: string }>(`/api/sessions/${sessionId}/worktrees/merge`, {
+      method: "POST",
+      body: JSON.stringify({ worktreePath, branch }),
+    }),
+  removeWorktree: (sessionId: string, worktreePath: string, branch?: string) =>
+    jsonFetch<{ ok: boolean }>(`/api/sessions/${sessionId}/worktrees`, {
+      method: "DELETE",
+      body: JSON.stringify({ worktreePath, branch }),
+    }),
+
+  // Gemini Web Bridge & Context Inspector
   buildGeminiBrief: (sessionId: string, question?: string) =>
     jsonFetch<{ brief: string }>("/api/gemini-bridge/brief", {
       method: "POST",

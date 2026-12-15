@@ -104,7 +104,18 @@ export function compileForApiAgent(params: {
   scopes?: string[];
   extraUserPrompt?: string;
 }): CompiledApiPrompt {
-  const visible = filterVisibleEvents(params.events, params.agent.id, params.snapshotSeqId);
+  const allVisible = filterVisibleEvents(params.events, params.agent.id, params.snapshotSeqId);
+
+  // Respect the latest checkpoint_summary so compacted older events don't waste tokens
+  let latestCheckpointIdx = -1;
+  for (let i = allVisible.length - 1; i >= 0; i--) {
+    if (allVisible[i].type === "checkpoint_summary") {
+      latestCheckpointIdx = i;
+      break;
+    }
+  }
+  const visible = latestCheckpointIdx >= 0 ? allVisible.slice(latestCheckpointIdx) : allVisible;
+
   const systemPrompt = buildFrozenSystemPrompt(
     params.agent,
     params.workspacePath,
@@ -223,4 +234,41 @@ export function buildGeminiContextBrief(params: {
     lines.push("", "## Câu hỏi kỹ thuật:", params.question.trim());
   }
   return lines.join("\n");
+}
+
+/**
+ * Deterministic context compaction: summarizes older shared events into a compact checkpoint
+ * so subsequent API turns stay fast and token-efficient.
+ */
+export function buildCompactionSummary(events: CanonicalEvent[]): {
+  summary: string;
+  compactedUpToSeqId: number;
+  compactedCount: number;
+} {
+  const shared = events.filter((e) => e.visibility === "shared" && e.type !== "checkpoint_summary");
+  if (shared.length === 0) {
+    return { summary: "No shared events to compact.", compactedUpToSeqId: 0, compactedCount: 0 };
+  }
+
+  const filesTouched = new Set<string>();
+  const bullets: string[] = [];
+  for (const e of shared) {
+    for (const f of e.metadata?.filesChanged ?? []) filesTouched.add(f);
+    const short = e.content.replace(/\s+/g, " ").trim().slice(0, 180);
+    bullets.push(`- #${e.seqId} [${e.actorName}]: ${short}${e.content.length > 180 ? "..." : ""}`);
+  }
+
+  const lines: string[] = [
+    `[CHECKPOINT SUMMARY — compacted ${shared.length} events up to #${shared[shared.length - 1].seqId}]`,
+  ];
+  if (filesTouched.size > 0) {
+    lines.push(`Files modified: ${Array.from(filesTouched).join(", ")}`);
+  }
+  lines.push("Key timeline:", ...bullets.slice(-25));
+
+  return {
+    summary: lines.join("\n"),
+    compactedUpToSeqId: shared[shared.length - 1].seqId,
+    compactedCount: shared.length,
+  };
 }

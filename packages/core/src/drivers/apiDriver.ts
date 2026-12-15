@@ -1,5 +1,5 @@
 import type { UsageSample } from "@hivemind/shared";
-import { WORKSPACE_TOOLS, executeWorkspaceTool } from "../capabilities/tools.js";
+import { WORKSPACE_TOOLS, executeWorkspaceTool, type ToolDefinition } from "../capabilities/tools.js";
 import type { ApiRunContext, DriverResult } from "./types.js";
 
 function resolveApiKey(agent: ApiRunContext["agent"]): string {
@@ -38,6 +38,49 @@ function parseRateLimitHeaders(headers: Headers): Partial<UsageSample> {
   };
 }
 
+function getAllToolDefs(ctx: ApiRunContext): ToolDefinition[] {
+  const mcpTools: ToolDefinition[] = (ctx.mcpHost?.listAllTools() ?? []).map((t) => ({
+    name: t.qualifiedName,
+    description: `[MCP:${t.serverName}] ${t.description}`,
+    parameters: t.inputSchema,
+  }));
+  return [...WORKSPACE_TOOLS, ...mcpTools];
+}
+
+async function runToolWithGate(
+  ctx: ApiRunContext,
+  toolName: string,
+  args: Record<string, unknown>
+): Promise<{ output: string; filesChanged?: string[] }> {
+  if (ctx.approvalGate) {
+    const approved = await ctx.approvalGate.requestApproval({
+      sessionId: ctx.sessionId,
+      agentId: ctx.agent.id,
+      agentName: ctx.agent.name,
+      toolName,
+      args,
+    });
+    if (!approved) {
+      return { output: `REJECTED BY USER: Execution of "${toolName}" was denied.` };
+    }
+  }
+
+  if (toolName.startsWith("mcp__") && ctx.mcpHost) {
+    const output = await ctx.mcpHost.callQualifiedTool(toolName, args);
+    return { output };
+  }
+
+  return executeWorkspaceTool({
+    toolName,
+    args,
+    workspacePath: ctx.workspacePath,
+    agentId: ctx.agent.id,
+    agentName: ctx.agent.name,
+    lockManager: ctx.lockManager,
+    assignedScopes: ctx.scopes,
+  });
+}
+
 async function runAnthropic(ctx: ApiRunContext, apiKey: string): Promise<DriverResult> {
   const baseUrl = (ctx.agent.baseUrl || "https://api.anthropic.com").replace(/\/+$/, "");
   const model = ctx.agent.model || "claude-sonnet-4-20250514";
@@ -46,7 +89,7 @@ async function runAnthropic(ctx: ApiRunContext, apiKey: string): Promise<DriverR
     (m) => ({ role: m.role, content: m.content })
   );
 
-  const tools = WORKSPACE_TOOLS.map((t) => ({
+  const tools = getAllToolDefs(ctx).map((t) => ({
     name: t.name,
     description: t.description,
     input_schema: t.parameters,
@@ -93,7 +136,6 @@ async function runAnthropic(ctx: ApiRunContext, apiKey: string): Promise<DriverR
         cache_read_input_tokens?: number;
         cache_creation_input_tokens?: number;
       };
-      stop_reason?: string;
     };
 
     totalUsage.inputTokens += data.usage?.input_tokens ?? 0;
@@ -122,15 +164,7 @@ async function runAnthropic(ctx: ApiRunContext, apiKey: string): Promise<DriverR
 
     for (const tu of toolUses) {
       ctx.callbacks.onChunk(`\n[tool:${tu.name}] ${JSON.stringify(tu.input)}\n`, "tool");
-      const result = await executeWorkspaceTool({
-        toolName: tu.name,
-        args: tu.input,
-        workspacePath: ctx.workspacePath,
-        agentId: ctx.agent.id,
-        agentName: ctx.agent.name,
-        lockManager: ctx.lockManager,
-        assignedScopes: ctx.scopes,
-      });
+      const result = await runToolWithGate(ctx, tu.name, tu.input);
       if (result.filesChanged) filesChanged.push(...result.filesChanged);
       ctx.callbacks.onToolEvent?.({
         toolName: tu.name,
@@ -159,7 +193,7 @@ async function runOpenAiCompatible(ctx: ApiRunContext, apiKey: string): Promise<
     ...ctx.compiled.messages.map((m) => ({ role: m.role, content: m.content })),
   ];
 
-  const tools = WORKSPACE_TOOLS.map((t) => ({
+  const tools = getAllToolDefs(ctx).map((t) => ({
     type: "function",
     function: {
       name: t.name,
@@ -179,11 +213,7 @@ async function runOpenAiCompatible(ctx: ApiRunContext, apiKey: string): Promise<
     const res = await fetch(`${baseUrl}/chat/completions`, {
       method: "POST",
       headers,
-      body: JSON.stringify({
-        model,
-        messages,
-        tools,
-      }),
+      body: JSON.stringify({ model, messages, tools }),
     });
 
     if (!res.ok) {
@@ -236,15 +266,7 @@ async function runOpenAiCompatible(ctx: ApiRunContext, apiKey: string): Promise<
         args = {};
       }
       ctx.callbacks.onChunk(`\n[tool:${tc.function.name}] ${JSON.stringify(args)}\n`, "tool");
-      const result = await executeWorkspaceTool({
-        toolName: tc.function.name,
-        args,
-        workspacePath: ctx.workspacePath,
-        agentId: ctx.agent.id,
-        agentName: ctx.agent.name,
-        lockManager: ctx.lockManager,
-        assignedScopes: ctx.scopes,
-      });
+      const result = await runToolWithGate(ctx, tc.function.name, args);
       if (result.filesChanged) filesChanged.push(...result.filesChanged);
       ctx.callbacks.onToolEvent?.({
         toolName: tc.function.name,

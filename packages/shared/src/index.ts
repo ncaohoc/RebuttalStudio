@@ -27,17 +27,19 @@ export interface CanonicalEvent {
     worktreeBranch?: string;
     scopeGlobs?: string[];
     usage?: UsageSample;
+    compactedUpToSeqId?: number;
   };
 }
 
 export type DriverKind = "api" | "cli";
 export type ApiProvider = "openai" | "anthropic" | "gemini" | "openai-compatible";
 export type CliPreset = "claude" | "codex" | "gemini" | "qwen" | "agy" | "custom";
+export type ApprovalPolicy = "auto" | "ask";
 
 export interface AgentConfig {
   id: string;
   name: string;
-  handle: string; // e.g. "claude", "codex", "gemini" -> @claude
+  handle: string;
   color: string;
   enabled: boolean;
   driver: DriverKind;
@@ -53,14 +55,23 @@ export interface AgentConfig {
   cliArgs?: string[];
   // Shared
   systemPrompt?: string;
-  quotaCeilingTokens?: number; // User-defined rolling window ceiling for % remaining
-  quotaCeilingUsd?: number; // User-defined budget ceiling for API agents
-  quotaWindowHours?: number; // e.g. 5 for Claude Pro/Max, 24 for daily
+  quotaCeilingTokens?: number;
+  quotaCeilingUsd?: number;
+  quotaWindowHours?: number;
+}
+
+export interface AgentAvailability {
+  agentId: string;
+  available: boolean;
+  reason: string; // e.g. "Found: C:\...\claude.cmd" or "CLI 'claude' not found on PATH" or "Missing OPENAI_API_KEY"
+  resolvedPath?: string;
+  installHint?: string;
+  checkedAt: string;
 }
 
 export interface AgentRuntimeState {
   agentId: string;
-  status: "idle" | "working" | "error";
+  status: "idle" | "working" | "waiting_approval" | "error";
   currentTask?: string;
   activeScopes?: string[];
   lastError?: string;
@@ -90,6 +101,8 @@ export interface AgentUsageSummary {
   agentId: string;
   agentName: string;
   driver: DriverKind;
+  available: boolean;
+  source: "studio" | "local_cli_logs" | "combined";
   windowHours: number;
   windowInputTokens: number;
   windowOutputTokens: number;
@@ -97,11 +110,12 @@ export interface AgentUsageSummary {
   windowTotalTokens: number;
   windowCostUsd: number;
   windowRequests: number;
+  localCliTokens: number;
   totalSessionTokens: number;
   totalSessionCostUsd: number;
   quotaCeilingTokens?: number;
   quotaCeilingUsd?: number;
-  remainingPercent?: number; // 0-100
+  remainingPercent?: number; // Only present when available && ceiling configured
   rateLimitRemainingTokens?: number;
   rateLimitResetAt?: string;
   lastUpdatedAt?: string;
@@ -111,7 +125,7 @@ export interface FileLockInfo {
   id: string;
   agentId: string;
   agentName: string;
-  pattern: string; // file path or glob
+  pattern: string;
   mode: "read" | "write";
   acquiredAt: string;
 }
@@ -123,10 +137,49 @@ export interface SkillSummary {
   source: string;
 }
 
-export interface MentionTarget {
+export interface McpServerConfig {
+  name: string;
+  command: string;
+  args?: string[];
+  env?: Record<string, string>;
+  enabled?: boolean;
+}
+
+export interface McpToolInfo {
+  serverName: string;
+  name: string;
+  qualifiedName: string; // mcp__<server>__<tool>
+  description: string;
+  inputSchema: Record<string, unknown>;
+}
+
+export interface McpServerStatus {
+  name: string;
+  command: string;
+  connected: boolean;
+  toolCount: number;
+  tools: McpToolInfo[];
+  error?: string;
+}
+
+export interface ApprovalRequest {
+  id: string;
+  sessionId: string;
   agentId: string;
-  prompt: string;
-  scopes?: string[];
+  agentName: string;
+  toolName: string;
+  args: Record<string, unknown>;
+  createdAt: string;
+  status: "pending" | "approved" | "rejected";
+}
+
+export interface WorktreeInfo {
+  name: string;
+  path: string;
+  branch: string;
+  head: string;
+  isMain: boolean;
+  changedFiles: number;
 }
 
 export interface SendMessageRequest {
@@ -135,6 +188,7 @@ export interface SendMessageRequest {
   visibility?: EventVisibility;
   targetAgentIds?: string[];
   scopesByAgent?: Record<string, string[]>;
+  useWorktrees?: boolean;
 }
 
 export interface ImportExternalReplyRequest {
@@ -149,6 +203,7 @@ export type ServerWsMessage =
   | { type: "event_created"; event: CanonicalEvent }
   | { type: "event_updated"; event: CanonicalEvent }
   | { type: "agent_state"; state: AgentRuntimeState }
+  | { type: "availability_updated"; availability: AgentAvailability[] }
   | {
       type: "agent_stream_chunk";
       sessionId: string;
@@ -167,4 +222,7 @@ export type ServerWsMessage =
       error?: string;
     }
   | { type: "locks_updated"; locks: FileLockInfo[] }
-  | { type: "usage_updated"; summaries: AgentUsageSummary[] };
+  | { type: "usage_updated"; summaries: AgentUsageSummary[] }
+  | { type: "approval_requested"; approval: ApprovalRequest }
+  | { type: "approval_resolved"; approval: ApprovalRequest }
+  | { type: "mcp_updated"; servers: McpServerStatus[] };

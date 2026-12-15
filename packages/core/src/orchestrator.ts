@@ -1,29 +1,46 @@
 import crypto from "node:crypto";
 import { EventEmitter } from "node:events";
 import type {
+  AgentAvailability,
   AgentConfig,
   AgentRuntimeState,
   AgentUsageSummary,
+  ApprovalPolicy,
+  ApprovalRequest,
   CanonicalEvent,
   EventVisibility,
   FileLockInfo,
   ImportExternalReplyRequest,
+  McpServerConfig,
+  McpServerStatus,
   SendMessageRequest,
   ServerWsMessage,
   SessionInfo,
   SkillSummary,
+  WorktreeInfo,
 } from "@hivemind/shared";
+import { ApprovalGate } from "./capabilities/approvalGate.js";
+import { SharedMcpHost } from "./capabilities/mcpHost.js";
 import { discoverSkills } from "./capabilities/skillsLoader.js";
 import {
+  buildCompactionSummary,
   buildGeminiContextBrief,
   compileDeltaForCliAgent,
   compileForApiAgent,
 } from "./compiler/contextCompiler.js";
+import { checkAgentAvailability, checkAllAgentsAvailability } from "./drivers/agentDoctor.js";
 import { runApiAgent } from "./drivers/apiDriver.js";
 import { runCliAgent } from "./drivers/cliDriver.js";
 import { EventStore } from "./store/eventStore.js";
 import { UsageTracker } from "./usage/usageTracker.js";
 import { LockManager } from "./workspace/lockManager.js";
+import {
+  createWorktree,
+  getWorktreeDiff,
+  listWorktrees,
+  mergeWorktree,
+  removeWorktree,
+} from "./workspace/worktreeManager.js";
 
 export const DEFAULT_AGENTS: AgentConfig[] = [
   {
@@ -31,60 +48,55 @@ export const DEFAULT_AGENTS: AgentConfig[] = [
     name: "Claude Code",
     handle: "claude",
     color: "#f59e0b",
-    enabled: true,
+    enabled: false,
     driver: "cli",
     cliPreset: "claude",
     cliCommand: "claude",
     quotaWindowHours: 5,
-    quotaCeilingTokens: 500_000,
   },
   {
     id: "codex-cli",
     name: "Codex CLI",
     handle: "codex",
     color: "#10b981",
-    enabled: true,
+    enabled: false,
     driver: "cli",
     cliPreset: "codex",
     cliCommand: "codex",
     quotaWindowHours: 5,
-    quotaCeilingTokens: 500_000,
   },
   {
     id: "gemini-cli",
     name: "Gemini CLI",
     handle: "gemini",
     color: "#38bdf8",
-    enabled: true,
+    enabled: false,
     driver: "cli",
     cliPreset: "gemini",
     cliCommand: "gemini",
     quotaWindowHours: 24,
-    quotaCeilingTokens: 1_000_000,
   },
   {
     id: "qwen-cli",
     name: "Qwen Code",
     handle: "qwen",
     color: "#6366f1",
-    enabled: true,
+    enabled: false,
     driver: "cli",
     cliPreset: "qwen",
     cliCommand: "qwen",
     quotaWindowHours: 24,
-    quotaCeilingTokens: 1_000_000,
   },
   {
     id: "agy-cli",
     name: "Antigravity",
     handle: "agy",
     color: "#ec4899",
-    enabled: true,
+    enabled: false,
     driver: "cli",
     cliPreset: "agy",
     cliCommand: "agy",
     quotaWindowHours: 5,
-    quotaCeilingTokens: 500_000,
   },
   {
     id: "openai-api",
@@ -97,7 +109,6 @@ export const DEFAULT_AGENTS: AgentConfig[] = [
     model: "gpt-4o-mini",
     apiKeyEnv: "OPENAI_API_KEY",
     quotaWindowHours: 24,
-    quotaCeilingUsd: 10,
   },
   {
     id: "anthropic-api",
@@ -110,7 +121,6 @@ export const DEFAULT_AGENTS: AgentConfig[] = [
     model: "claude-sonnet-4-20250514",
     apiKeyEnv: "ANTHROPIC_API_KEY",
     quotaWindowHours: 24,
-    quotaCeilingUsd: 10,
   },
 ];
 
@@ -118,7 +128,10 @@ export class HiveOrchestrator extends EventEmitter {
   public readonly store: EventStore;
   public readonly usageTracker: UsageTracker;
   public readonly lockManager: LockManager;
+  public readonly mcpHost: SharedMcpHost;
+  public readonly approvalGate: ApprovalGate;
   private runtimeStates = new Map<string, AgentRuntimeState>();
+  private availabilityMap = new Map<string, AgentAvailability>();
 
   constructor(dbPath: string) {
     super();
@@ -126,6 +139,13 @@ export class HiveOrchestrator extends EventEmitter {
     this.usageTracker = new UsageTracker(this.store);
     this.lockManager = new LockManager((locks) => {
       this.broadcast({ type: "locks_updated", locks });
+    });
+    this.mcpHost = new SharedMcpHost(undefined, (servers) => {
+      this.broadcast({ type: "mcp_updated", servers });
+    });
+    this.approvalGate = new ApprovalGate({
+      onRequested: (approval) => this.broadcast({ type: "approval_requested", approval }),
+      onResolved: (approval) => this.broadcast({ type: "approval_resolved", approval }),
     });
 
     const existingIds = new Set(this.store.listAgents().map((a) => a.id));
@@ -136,8 +156,37 @@ export class HiveOrchestrator extends EventEmitter {
     }
   }
 
+  async init(): Promise<void> {
+    await this.refreshAvailability(true);
+    await this.mcpHost.syncAndConnect();
+  }
+
   private broadcast(msg: ServerWsMessage): void {
     this.emit("ws", msg);
+  }
+
+  // --- Availability Doctor (only installed/configured agents can be enabled) ---
+  async refreshAvailability(autoEnableDetected = false): Promise<AgentAvailability[]> {
+    const agents = this.store.listAgents();
+    const results = await checkAllAgentsAvailability(agents);
+    for (const r of results) {
+      this.availabilityMap.set(r.agentId, r);
+      const agent = agents.find((a) => a.id === r.agentId);
+      if (!agent) continue;
+      if (!r.available && agent.enabled) {
+        // Force-disable agents that are not installed / not configured
+        this.store.upsertAgent({ ...agent, enabled: false });
+      } else if (autoEnableDetected && r.available && !agent.enabled && agent.driver === "cli") {
+        // Auto-enable detected installed CLIs on startup
+        this.store.upsertAgent({ ...agent, enabled: true });
+      }
+    }
+    this.broadcast({ type: "availability_updated", availability: results });
+    return results;
+  }
+
+  listAvailability(): AgentAvailability[] {
+    return Array.from(this.availabilityMap.values());
   }
 
   // --- Sessions ---
@@ -155,6 +204,7 @@ export class HiveOrchestrator extends EventEmitter {
 
   updateSessionWorkspace(sessionId: string, workspacePath: string): void {
     this.store.updateSessionWorkspace(sessionId, workspacePath);
+    void this.mcpHost.syncAndConnect(workspacePath);
   }
 
   // --- Agents ---
@@ -162,13 +212,22 @@ export class HiveOrchestrator extends EventEmitter {
     return this.store.listAgents();
   }
 
-  upsertAgent(agent: AgentConfig): AgentConfig {
-    this.store.upsertAgent(agent);
-    return agent;
+  async upsertAgent(agent: AgentConfig): Promise<{ agent: AgentConfig; availability: AgentAvailability }> {
+    const availability = await checkAgentAvailability(agent);
+    this.availabilityMap.set(agent.id, availability);
+    // Enforce: unavailable agents cannot be ticked/enabled
+    const sanitized: AgentConfig = {
+      ...agent,
+      enabled: availability.available ? agent.enabled : false,
+    };
+    this.store.upsertAgent(sanitized);
+    this.broadcast({ type: "availability_updated", availability: this.listAvailability() });
+    return { agent: sanitized, availability };
   }
 
   deleteAgent(agentId: string): void {
     this.store.deleteAgent(agentId);
+    this.availabilityMap.delete(agentId);
   }
 
   getAgentStates(sessionId?: string): AgentRuntimeState[] {
@@ -199,17 +258,31 @@ export class HiveOrchestrator extends EventEmitter {
     this.broadcast({ type: "agent_state", state: next });
   }
 
-  // --- Events & Context ---
+  // --- Events, Compaction & Context ---
   listEvents(sessionId: string): CanonicalEvent[] {
     return this.store.listEvents(sessionId);
   }
 
   promoteEventVisibility(seqId: number, visibility: EventVisibility): CanonicalEvent | null {
     const updated = this.store.setEventVisibility(seqId, visibility);
-    if (updated) {
-      this.broadcast({ type: "event_updated", event: updated });
-    }
+    if (updated) this.broadcast({ type: "event_updated", event: updated });
     return updated;
+  }
+
+  compactSession(sessionId: string): CanonicalEvent {
+    const events = this.store.listEvents(sessionId);
+    const { summary, compactedUpToSeqId } = buildCompactionSummary(events);
+    const ev = this.store.appendEvent({
+      sessionId,
+      actorId: "system",
+      actorName: "HiveMind Compactor",
+      type: "checkpoint_summary",
+      content: summary,
+      visibility: "shared",
+      metadata: { compactedUpToSeqId },
+    });
+    this.broadcast({ type: "event_created", event: ev });
+    return ev;
   }
 
   importExternalReply(req: ImportExternalReplyRequest): CanonicalEvent {
@@ -228,11 +301,10 @@ export class HiveOrchestrator extends EventEmitter {
   buildGeminiBrief(sessionId: string, question?: string): string {
     const session = this.store.getSession(sessionId);
     if (!session) throw new Error(`Session not found: ${sessionId}`);
-    const events = this.store.listEvents(sessionId);
     return buildGeminiContextBrief({
       sessionTitle: session.title,
       workspacePath: session.workspacePath,
-      events,
+      events: this.store.listEvents(sessionId),
       question,
     });
   }
@@ -247,15 +319,9 @@ export class HiveOrchestrator extends EventEmitter {
     if (agent.driver === "api") {
       return {
         mode: "api",
-        compiled: compileForApiAgent({
-          agent,
-          events,
-          workspacePath: session.workspacePath,
-          skills,
-        }),
+        compiled: compileForApiAgent({ agent, events, workspacePath: session.workspacePath, skills }),
       };
     }
-
     const cursor = this.store.getAgentCursor(sessionId, agent.id);
     const latestSeqId = this.store.getLatestSeqId(sessionId);
     return {
@@ -272,17 +338,87 @@ export class HiveOrchestrator extends EventEmitter {
     };
   }
 
+  // --- Skills, MCP, Approvals, Usage, Locks, Worktrees ---
   listSkills(sessionId?: string): SkillSummary[] {
     const session = sessionId ? this.store.getSession(sessionId) : null;
     return discoverSkills(session?.workspacePath);
   }
 
   getUsageSummaries(sessionId?: string): AgentUsageSummary[] {
-    return this.usageTracker.getSummaries(this.store.listAgents(), sessionId);
+    return this.usageTracker.getSummaries(this.store.listAgents(), this.availabilityMap, sessionId);
   }
 
   listLocks(): FileLockInfo[] {
     return this.lockManager.listLocks();
+  }
+
+  listMcpServers(): McpServerStatus[] {
+    return this.mcpHost.listStatuses();
+  }
+
+  async syncMcpServers(sessionId?: string): Promise<McpServerStatus[]> {
+    const session = sessionId ? this.store.getSession(sessionId) : null;
+    return this.mcpHost.syncAndConnect(session?.workspacePath);
+  }
+
+  async addMcpServer(cfg: McpServerConfig): Promise<McpServerStatus[]> {
+    return this.mcpHost.addServerConfig(cfg);
+  }
+
+  removeMcpServer(name: string): McpServerStatus[] {
+    return this.mcpHost.removeServerConfig(name);
+  }
+
+  getApprovalPolicy(): ApprovalPolicy {
+    return this.approvalGate.getPolicy();
+  }
+
+  setApprovalPolicy(policy: ApprovalPolicy): void {
+    this.approvalGate.setPolicy(policy);
+  }
+
+  listPendingApprovals(): ApprovalRequest[] {
+    return this.approvalGate.listPending();
+  }
+
+  resolveApproval(id: string, approved: boolean): ApprovalRequest | null {
+    return this.approvalGate.resolve(id, approved);
+  }
+
+  async listSessionWorktrees(sessionId: string): Promise<WorktreeInfo[]> {
+    const session = this.store.getSession(sessionId);
+    if (!session) return [];
+    return listWorktrees(session.workspacePath);
+  }
+
+  async createSessionWorktree(sessionId: string, name: string): Promise<WorktreeInfo> {
+    const session = this.store.getSession(sessionId);
+    if (!session) throw new Error("Session not found");
+    return createWorktree(session.workspacePath, name);
+  }
+
+  async diffWorktree(worktreePath: string): Promise<string> {
+    return getWorktreeDiff(worktreePath);
+  }
+
+  async mergeSessionWorktree(
+    sessionId: string,
+    worktreePath: string,
+    branch: string
+  ): Promise<{ output: string }> {
+    const session = this.store.getSession(sessionId);
+    if (!session) throw new Error("Session not found");
+    return mergeWorktree(session.workspacePath, worktreePath, branch);
+  }
+
+  async removeSessionWorktree(
+    sessionId: string,
+    worktreePath: string,
+    branch?: string
+  ): Promise<void> {
+    const session = this.store.getSession(sessionId);
+    if (!session) throw new Error("Session not found");
+    await removeWorktree(session.workspacePath, worktreePath, branch);
   }
 
   // --- Mention Routing & Parallel Execution ---
@@ -291,27 +427,28 @@ export class HiveOrchestrator extends EventEmitter {
     explicitTargetIds?: string[],
     explicitScopes?: Record<string, string[]>
   ): Array<{ agent: AgentConfig; scopes?: string[] }> {
-    const allAgents = this.store.listAgents().filter((a) => a.enabled);
+    const readyAgents = this.store
+      .listAgents()
+      .filter((a) => a.enabled && (this.availabilityMap.get(a.id)?.available ?? false));
 
     if (explicitTargetIds && explicitTargetIds.length > 0) {
       return explicitTargetIds
-        .map((id) => allAgents.find((a) => a.id === id))
+        .map((id) => readyAgents.find((a) => a.id === id))
         .filter((a): a is AgentConfig => Boolean(a))
         .map((agent) => ({ agent, scopes: explicitScopes?.[agent.id] }));
     }
 
     if (/@all\b/i.test(content)) {
-      return allAgents.map((agent) => ({ agent, scopes: explicitScopes?.[agent.id] }));
+      return readyAgents.map((agent) => ({ agent, scopes: explicitScopes?.[agent.id] }));
     }
 
-    // Parse @handle and optional inline parallel scope: @claude [src/api/**, package.json]
     const matched = new Map<string, { agent: AgentConfig; scopes?: string[] }>();
     const regex = /@([a-zA-Z0-9_-]+)(?:\s*\[([^\]]+)\])?/g;
     let m: RegExpExecArray | null;
     while ((m = regex.exec(content)) !== null) {
       const handle = m[1].toLowerCase();
       const scopeRaw = m[2];
-      const agent = allAgents.find(
+      const agent = readyAgents.find(
         (a) => a.handle.toLowerCase() === handle || a.id.toLowerCase() === handle
       );
       if (agent) {
@@ -325,12 +462,8 @@ export class HiveOrchestrator extends EventEmitter {
       }
     }
 
-    if (matched.size > 0) {
-      return Array.from(matched.values());
-    }
-
-    // Default to first enabled agent if no @mention
-    return allAgents.length > 0 ? [{ agent: allAgents[0] }] : [];
+    if (matched.size > 0) return Array.from(matched.values());
+    return readyAgents.length > 0 ? [{ agent: readyAgents[0] }] : [];
   }
 
   async sendMessage(req: SendMessageRequest): Promise<{
@@ -354,10 +487,9 @@ export class HiveOrchestrator extends EventEmitter {
     });
     this.broadcast({ type: "event_created", event: userEvent });
 
-    // Snapshot seqId so all parallel agents see the exact same consistent Blackboard state
     const snapshotSeqId = userEvent.seqId;
+    const useWorktrees = Boolean(req.useWorktrees) && targets.length > 1;
 
-    // Fire parallel agent runs asynchronously so HTTP request returns immediately while streaming via WS
     void Promise.allSettled(
       targets.map(({ agent, scopes }) =>
         this.runSingleAgent({
@@ -367,6 +499,7 @@ export class HiveOrchestrator extends EventEmitter {
           taskPrompt: req.content,
           visibility,
           scopes,
+          useWorktree: useWorktrees,
         })
       )
     );
@@ -384,13 +517,24 @@ export class HiveOrchestrator extends EventEmitter {
     taskPrompt: string;
     visibility: EventVisibility;
     scopes?: string[];
+    useWorktree?: boolean;
   }): Promise<void> {
-    const { session, agent, snapshotSeqId, taskPrompt, visibility, scopes } = params;
+    const { session, agent, snapshotSeqId, taskPrompt, visibility, scopes, useWorktree } = params;
     const runId = crypto.randomUUID();
     const acquiredLockIds: string[] = [];
 
-    // Acquire scope locks if scopes were declared (Tier 2 Parallel Scope Lock)
-    if (scopes && scopes.length > 0) {
+    let executionPath = session.workspacePath;
+    let worktreeBranch: string | undefined;
+
+    if (useWorktree) {
+      try {
+        const wt = await createWorktree(session.workspacePath, agent.handle);
+        executionPath = wt.path;
+        worktreeBranch = wt.branch;
+      } catch {
+        // Fallback to main workspace if not a git repo
+      }
+    } else if (scopes && scopes.length > 0) {
       for (const pattern of scopes) {
         const res = this.lockManager.acquire({
           agentId: agent.id,
@@ -416,13 +560,13 @@ export class HiveOrchestrator extends EventEmitter {
     this.setAgentState(session.id, agent.id, {
       status: "working",
       currentTask: taskPrompt.slice(0, 120),
-      activeScopes: scopes,
+      activeScopes: worktreeBranch ? [`worktree:${worktreeBranch}`] : scopes,
       lastError: undefined,
     });
 
     try {
       const events = this.store.listEvents(session.id);
-      const skills = discoverSkills(session.workspacePath);
+      const skills = discoverSkills(executionPath);
       const callbacks = {
         onChunk: (chunk: string, kind: "text" | "thinking" | "tool" | "stderr") => {
           this.broadcast({
@@ -453,6 +597,7 @@ export class HiveOrchestrator extends EventEmitter {
               toolName: info.toolName,
               toolArgs: info.args,
               filesChanged: info.filesChanged,
+              worktreeBranch,
             },
           });
           this.broadcast({ type: "event_created", event: ev });
@@ -462,19 +607,22 @@ export class HiveOrchestrator extends EventEmitter {
       const result =
         agent.driver === "api"
           ? await runApiAgent({
+              sessionId: session.id,
               agent,
               compiled: compileForApiAgent({
                 agent,
                 events,
-                workspacePath: session.workspacePath,
+                workspacePath: executionPath,
                 skills,
                 snapshotSeqId,
-                scopes,
+                scopes: worktreeBranch ? undefined : scopes,
               }),
-              workspacePath: session.workspacePath,
+              workspacePath: executionPath,
               skills,
               lockManager: this.lockManager,
-              scopes,
+              mcpHost: this.mcpHost,
+              approvalGate: this.approvalGate,
+              scopes: worktreeBranch ? undefined : scopes,
               callbacks,
             })
           : await (() => {
@@ -485,12 +633,12 @@ export class HiveOrchestrator extends EventEmitter {
                 lastSeenSeqId: cursor.lastSeenSeqId,
                 snapshotSeqId,
                 taskPrompt,
-                scopes,
+                scopes: worktreeBranch ? undefined : scopes,
               });
               return runCliAgent({
                 agent,
                 delta,
-                workspacePath: session.workspacePath,
+                workspacePath: executionPath,
                 cliSessionId: cursor.cliSessionId,
                 callbacks,
               });
@@ -515,6 +663,7 @@ export class HiveOrchestrator extends EventEmitter {
         metadata: {
           filesChanged: result.filesChanged,
           scopeGlobs: scopes,
+          worktreeBranch,
           usage: result.usage,
         },
       });

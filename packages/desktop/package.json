@@ -7,7 +7,19 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "start": "electron ./dist/main.js"
+    "start": "electron ./dist/main.js",
+    "package:win": "npx electron-builder --win nsis"
+  },
+  "build": {
+    "appId": "com.ncaohoc.hivemindstudio",
+    "productName": "HiveMindStudio",
+    "files": [
+      "dist/**/*",
+      "src/preload.cjs"
+    ],
+    "win": {
+      "target": "nsis"
+    }
   },
   "dependencies": {
     "@hivemind/server": "0.1.0"

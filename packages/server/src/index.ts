@@ -6,19 +6,21 @@ import cors from "@fastify/cors";
 import websocket from "@fastify/websocket";
 import fastifyStatic from "@fastify/static";
 import { HiveOrchestrator } from "@hivemind/core";
+import type {
+  AgentConfig,
+  ApprovalPolicy,
+  EventVisibility,
+  ImportExternalReplyRequest,
+  McpServerConfig,
+  SendMessageRequest,
+  ServerWsMessage,
+} from "@hivemind/shared";
 
 interface WsSocket {
   readyState: number;
   send(data: string): void;
   on(event: "close", listener: () => void): void;
 }
-import type {
-  AgentConfig,
-  EventVisibility,
-  ImportExternalReplyRequest,
-  SendMessageRequest,
-  ServerWsMessage,
-} from "@hivemind/shared";
 
 export interface StartServerOptions {
   port?: number;
@@ -36,6 +38,8 @@ export async function startHiveServer(options: StartServerOptions = {}) {
     path.join(os.homedir(), ".hivemind-studio", "hivemind.db");
 
   const orchestrator = new HiveOrchestrator(dbPath);
+  await orchestrator.init();
+
   const app = Fastify({ logger: false });
 
   await app.register(cors, { origin: true });
@@ -70,6 +74,11 @@ export async function startHiveServer(options: StartServerOptions = {}) {
       return { session: orchestrator.getSession(req.params.id) };
     }
   );
+
+  app.post<{ Params: { id: string } }>("/api/sessions/:id/compact", async (req) => {
+    const event = orchestrator.compactSession(req.params.id);
+    return { event };
+  });
 
   // --- Events & Messages ---
   app.get<{ Params: { id: string } }>("/api/sessions/:id/events", async (req) => ({
@@ -113,15 +122,25 @@ export async function startHiveServer(options: StartServerOptions = {}) {
     }
   );
 
-  // --- Agents ---
+  // --- Agents & Availability Doctor ---
   app.get<{ Querystring: { sessionId?: string } }>("/api/agents", async (req) => ({
     agents: orchestrator.listAgents(),
     states: orchestrator.getAgentStates(req.query.sessionId),
+    availability: orchestrator.listAvailability(),
   }));
 
+  app.post<{ Querystring: { sessionId?: string } }>("/api/agents/rescan", async (req) => {
+    const availability = await orchestrator.refreshAvailability(true);
+    return {
+      agents: orchestrator.listAgents(),
+      states: orchestrator.getAgentStates(req.query.sessionId),
+      availability,
+      summaries: orchestrator.getUsageSummaries(req.query.sessionId),
+    };
+  });
+
   app.put<{ Body: AgentConfig }>("/api/agents", async (req) => {
-    const agent = orchestrator.upsertAgent(req.body);
-    return { agent };
+    return orchestrator.upsertAgent(req.body);
   });
 
   app.delete<{ Params: { id: string } }>("/api/agents/:id", async (req) => {
@@ -142,13 +161,86 @@ export async function startHiveServer(options: StartServerOptions = {}) {
     locks: orchestrator.listLocks(),
   }));
 
+  // --- Shared MCP Host ---
+  app.get("/api/mcp", async () => ({
+    servers: orchestrator.listMcpServers(),
+  }));
+
+  app.post<{ Body: { sessionId?: string } }>("/api/mcp/sync", async (req) => ({
+    servers: await orchestrator.syncMcpServers(req.body?.sessionId),
+  }));
+
+  app.post<{ Body: McpServerConfig }>("/api/mcp", async (req) => ({
+    servers: await orchestrator.addMcpServer(req.body),
+  }));
+
+  app.delete<{ Params: { name: string } }>("/api/mcp/:name", async (req) => ({
+    servers: orchestrator.removeMcpServer(req.params.name),
+  }));
+
+  // --- Approval Gate ---
+  app.get("/api/approvals", async () => ({
+    policy: orchestrator.getApprovalPolicy(),
+    pending: orchestrator.listPendingApprovals(),
+  }));
+
+  app.patch<{ Body: { policy: ApprovalPolicy } }>("/api/approvals/policy", async (req) => {
+    orchestrator.setApprovalPolicy(req.body.policy);
+    return { policy: orchestrator.getApprovalPolicy() };
+  });
+
+  app.post<{ Params: { id: string }; Body: { approved: boolean } }>(
+    "/api/approvals/:id/resolve",
+    async (req) => ({
+      approval: orchestrator.resolveApproval(req.params.id, Boolean(req.body.approved)),
+    })
+  );
+
+  // --- Git Worktrees & Diff/Merge (Phase 3) ---
+  app.get<{ Params: { id: string } }>("/api/sessions/:id/worktrees", async (req) => ({
+    worktrees: await orchestrator.listSessionWorktrees(req.params.id),
+  }));
+
+  app.post<{ Params: { id: string }; Body: { name: string } }>(
+    "/api/sessions/:id/worktrees",
+    async (req) => ({
+      worktree: await orchestrator.createSessionWorktree(req.params.id, req.body.name || "task"),
+    })
+  );
+
+  app.get<{ Querystring: { path: string } }>("/api/worktrees/diff", async (req) => ({
+    diff: await orchestrator.diffWorktree(req.query.path),
+  }));
+
+  app.post<{ Params: { id: string }; Body: { worktreePath: string; branch: string } }>(
+    "/api/sessions/:id/worktrees/merge",
+    async (req) => {
+      return orchestrator.mergeSessionWorktree(
+        req.params.id,
+        req.body.worktreePath,
+        req.body.branch
+      );
+    }
+  );
+
+  app.delete<{ Params: { id: string }; Body: { worktreePath: string; branch?: string } }>(
+    "/api/sessions/:id/worktrees",
+    async (req) => {
+      await orchestrator.removeSessionWorktree(
+        req.params.id,
+        req.body.worktreePath,
+        req.body.branch
+      );
+      return { ok: true };
+    }
+  );
+
   // --- WebSocket ---
   app.get("/ws", { websocket: true }, (socket) => {
     clients.add(socket);
     socket.on("close", () => clients.delete(socket));
   });
 
-  // Optional static serving for production / Electron
   if (options.webDistDir && fs.existsSync(options.webDistDir)) {
     await app.register(fastifyStatic, {
       root: options.webDistDir,
@@ -161,7 +253,6 @@ export async function startHiveServer(options: StartServerOptions = {}) {
   return { app, orchestrator, url: `http://${host}:${port}` };
 }
 
-// Direct CLI execution
 const isMain = process.argv[1] && path.resolve(process.argv[1]).endsWith("index.js");
 if (isMain) {
   startHiveServer().catch((err) => {
