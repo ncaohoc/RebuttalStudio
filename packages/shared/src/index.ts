@@ -9,6 +9,12 @@ export type EventType =
 
 export type EventVisibility = "shared" | "private";
 
+export interface AttachmentInfo {
+  path: string;
+  name: string;
+  kind: "file" | "folder";
+}
+
 export interface CanonicalEvent {
   seqId: number;
   sessionId: string;
@@ -28,6 +34,7 @@ export interface CanonicalEvent {
     scopeGlobs?: string[];
     usage?: UsageSample;
     compactedUpToSeqId?: number;
+    attachments?: AttachmentInfo[];
   };
 }
 
@@ -251,6 +258,7 @@ export interface SendMessageRequest {
   scopesByAgent?: Record<string, string[]>;
   useWorktrees?: boolean;
   transport?: DispatchTransport;
+  attachments?: AttachmentInfo[];
 }
 
 export interface ImportExternalReplyRequest {

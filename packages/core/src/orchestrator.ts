@@ -23,6 +23,7 @@ import type {
   WorktreeInfo,
 } from "@hivemind/shared";
 import { ApprovalGate } from "./capabilities/approvalGate.js";
+import { formatAttachmentsForPrompt } from "./capabilities/attachments.js";
 import { SharedMcpHost } from "./capabilities/mcpHost.js";
 import { discoverSkills } from "./capabilities/skillsLoader.js";
 import {
@@ -639,8 +640,14 @@ export class HiveOrchestrator extends EventEmitter {
       content: req.content,
       visibility,
       targetAgentId: visibility === "private" && targets.length === 1 ? targets[0].agent.id : undefined,
+      metadata: req.attachments?.length ? { attachments: req.attachments } : undefined,
     });
     this.broadcast({ type: "event_created", event: userEvent });
+
+    const attachmentBlock = formatAttachmentsForPrompt(req.attachments);
+    const enrichedPrompt = attachmentBlock
+      ? `${req.content}\n\n${attachmentBlock}`
+      : req.content;
 
     const snapshotSeqId = userEvent.seqId;
     const useWorktrees = Boolean(req.useWorktrees) && targets.length > 1;
@@ -662,7 +669,7 @@ export class HiveOrchestrator extends EventEmitter {
           session,
           agent,
           snapshotSeqId,
-          taskPrompt: req.content,
+          taskPrompt: enrichedPrompt,
           visibility,
           scopes,
           useWorktree: useWorktrees,

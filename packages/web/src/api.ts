@@ -5,6 +5,7 @@ import type {
   AgentUsageSummary,
   ApprovalPolicy,
   ApprovalRequest,
+  AttachmentInfo,
   CanonicalEvent,
   EventVisibility,
   FileLockInfo,
@@ -21,6 +22,7 @@ import type {
 export interface HiveMindDesktopBridge {
   isDesktop: true;
   pickFolder: () => Promise<string | null>;
+  pickAttachments: (mode: "file" | "folder") => Promise<AttachmentInfo[]>;
   setGeminiBounds: (bounds: { x: number; y: number; width: number; height: number } | null) => void;
   reloadGemini: () => void;
   pasteToGemini: (text: string) => Promise<void>;

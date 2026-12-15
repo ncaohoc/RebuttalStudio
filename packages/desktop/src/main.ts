@@ -75,6 +75,20 @@ ipcMain.handle("hivemind:pick-folder", async () => {
   return res.canceled ? null : res.filePaths[0] ?? null;
 });
 
+ipcMain.handle("hivemind:pick-attachments", async (_event, mode: "file" | "folder") => {
+  if (!mainWindow) return [];
+  const res = await dialog.showOpenDialog(mainWindow, {
+    properties: [mode === "folder" ? "openDirectory" : "openFile", "multiSelections"],
+    title: mode === "folder" ? "Attach Folder(s)" : "Attach File(s)",
+  });
+  if (res.canceled) return [];
+  return res.filePaths.map((p) => ({
+    path: p,
+    name: path.basename(p) || p,
+    kind: mode,
+  }));
+});
+
 ipcMain.on(
   "hivemind:set-gemini-bounds",
   (_event, bounds: { x: number; y: number; width: number; height: number } | null) => {

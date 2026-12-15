@@ -8,14 +8,17 @@ import {
   Code2,
   Eye,
   EyeOff,
+  FileText,
   Flame,
   FolderOpen,
+  FolderPlus,
   GitBranch,
   Globe,
   MessageCircle,
   MessageSquare,
   Minimize2,
   Moon,
+  Paperclip,
   Plug,
   Plus,
   RefreshCw,
@@ -37,6 +40,7 @@ import type {
   AgentUsageSummary,
   ApprovalPolicy,
   ApprovalRequest,
+  AttachmentInfo,
   CanonicalEvent,
   DispatchTransport,
   DriverKind,
@@ -116,6 +120,7 @@ export const App: React.FC = () => {
   const [lanes, setLanes] = useState<Record<string, StreamLane>>({});
 
   const [composerText, setComposerText] = useState("");
+  const [attachments, setAttachments] = useState<AttachmentInfo[]>([]);
   const [visibility, setVisibility] = useState<EventVisibility>("shared");
   const [useWorktrees, setUseWorktrees] = useState(false);
   const [transport, setTransport] = useState<DispatchTransport>("auto");
@@ -416,19 +421,49 @@ export const App: React.FC = () => {
   }, [isDesktop, mainView, editingAgent]);
 
   const handleSend = async () => {
-    if (!composerText.trim() || !activeSessionId) return;
+    if ((!composerText.trim() && attachments.length === 0) || !activeSessionId) return;
     if (readyAgents.length === 0) {
       notify("No installed/configured agents enabled. Install a CLI or add an API key first.");
       return;
     }
-    const text = composerText.trim();
+    const text = composerText.trim() || "Please inspect the attached file(s)/folder(s).";
     try {
-      await api.sendMessage({ sessionId: activeSessionId, content: text, visibility, useWorktrees, transport });
-      // Fix P1: only clear composer AFTER sendMessage succeeds
+      await api.sendMessage({
+        sessionId: activeSessionId,
+        content: text,
+        visibility,
+        useWorktrees,
+        transport,
+        attachments: attachments.length > 0 ? attachments : undefined,
+      });
       setComposerText("");
+      setAttachments([]);
     } catch (err: unknown) {
       notify(`Send failed: ${err instanceof Error ? err.message : String(err)}`);
     }
+  };
+
+  const handlePickAttachments = async (mode: "file" | "folder") => {
+    if (window.hivemindDesktop?.pickAttachments) {
+      const picked = await window.hivemindDesktop.pickAttachments(mode);
+      if (picked.length > 0) {
+        setAttachments((prev) => {
+          const seen = new Set(prev.map((x) => x.path));
+          return [...prev, ...picked.filter((p) => !seen.has(p.path))];
+        });
+      }
+      return;
+    }
+    const raw = window.prompt(
+      mode === "folder" ? "Enter folder path to attach:" : "Enter file path to attach:",
+      activeProject?.path ?? ""
+    );
+    if (!raw?.trim()) return;
+    const p = raw.trim();
+    const name = p.split(/[\\/]/).filter(Boolean).pop() || p;
+    setAttachments((prev) =>
+      prev.some((x) => x.path === p) ? prev : [...prev, { path: p, name, kind: mode }]
+    );
   };
 
   const handleToggleManager = async (agent: AgentConfig) => {
@@ -1221,6 +1256,21 @@ export const App: React.FC = () => {
                     <span>{ev.visibility === "private" ? "Share" : "Hide"}</span>
                   </button>
                 </div>
+                {ev.metadata?.attachments && ev.metadata.attachments.length > 0 && (
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: 5, marginBottom: 6 }}>
+                    {ev.metadata.attachments.map((att) => (
+                      <span
+                        key={att.path}
+                        className="usage-chip"
+                        style={{ padding: "2px 7px", fontSize: 10 }}
+                        title={att.path}
+                      >
+                        {att.kind === "folder" ? <FolderOpen size={10} /> : <FileText size={10} />}
+                        <span>{att.name}</span>
+                      </span>
+                    ))}
+                  </div>
+                )}
                 <MarkdownView content={ev.content} />
               </div>
             ))}
@@ -1398,6 +1448,20 @@ export const App: React.FC = () => {
                   <Minimize2 size={11} /> Compact
                 </button>
                 <button
+                  className="btn btn-sm"
+                  onClick={() => void handlePickAttachments("file")}
+                  title="Attach one or more files to this message"
+                >
+                  <Paperclip size={11} /> File
+                </button>
+                <button
+                  className="btn btn-sm"
+                  onClick={() => void handlePickAttachments("folder")}
+                  title="Attach one or more folders to this message"
+                >
+                  <FolderPlus size={11} /> Folder
+                </button>
+                <button
                   className="btn btn-sm btn-cyan"
                   onClick={handleSendContextToGemini}
                   title="Copy current Shared Context brief and focus Gemini Web for free technical Q&A"
@@ -1407,7 +1471,54 @@ export const App: React.FC = () => {
               </div>
             </div>
 
-            <div className="composer-input-row">
+            {attachments.length > 0 && (
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                {attachments.map((att) => (
+                  <span
+                    key={att.path}
+                    className="usage-chip"
+                    style={{ padding: "3px 8px", fontSize: 11 }}
+                    title={att.path}
+                  >
+                    {att.kind === "folder" ? <FolderOpen size={11} color="var(--cyan)" /> : <FileText size={11} color="var(--amber)" />}
+                    <span>{att.name}</span>
+                    <button
+                      type="button"
+                      style={{ background: "transparent", border: "none", color: "var(--text-2)", cursor: "pointer", padding: 0, display: "inline-flex" }}
+                      onClick={() => setAttachments((prev) => prev.filter((x) => x.path !== att.path))}
+                      title="Remove attachment"
+                    >
+                      <X size={11} />
+                    </button>
+                  </span>
+                ))}
+              </div>
+            )}
+
+            <div
+              className="composer-input-row"
+              onDragOver={(e) => e.preventDefault()}
+              onDrop={(e) => {
+                e.preventDefault();
+                const dropped: AttachmentInfo[] = [];
+                for (const file of Array.from(e.dataTransfer.files)) {
+                  const fullPath = (file as File & { path?: string }).path;
+                  if (fullPath) {
+                    dropped.push({
+                      path: fullPath,
+                      name: file.name || fullPath,
+                      kind: file.type === "" && file.size === 0 ? "folder" : "file",
+                    });
+                  }
+                }
+                if (dropped.length > 0) {
+                  setAttachments((prev) => {
+                    const seen = new Set(prev.map((x) => x.path));
+                    return [...prev, ...dropped.filter((d) => !seen.has(d.path))];
+                  });
+                }
+              }}
+            >
               <textarea
                 value={composerText}
                 onChange={(e) => setComposerText(e.target.value)}
