@@ -94,3 +94,11 @@ packages/
 - [x] **Phase 3**: Parallel Git Worktrees + Diff/Merge UI, Context Compaction (`checkpoint_summary`), Electron Windows packaging config (`package:win`).
 - [x] **0.2**: Group chat with live agent status, file and image previews, built-in terminal, read-only mode for CLI agents, automatic worktrees, Windows installer.
 - [x] **0.3**: Debates between agents, new name (RebuttalStudio) and logo.
+
+## License
+
+The source code is released under the [MIT License](LICENSE).
+
+The license does **not** cover the logo: `packages/web/public/logo.png` and `packages/desktop/build/icon.png`. It is based on characters from Capcom's *Ace Attorney* series, which belong to Capcom, so no rights to it are granted here. If you redistribute or fork this project, replace it with your own artwork.
+
+RebuttalStudio is a free, fan-made project. It is not affiliated with, endorsed by or sponsored by Capcom.
