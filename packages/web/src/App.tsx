@@ -483,8 +483,6 @@ export const App: React.FC = () => {
       setSessions(sList);
       setActiveSessionId(sList[0].id);
     }
-    const { servers } = await api.syncMcp(sList[0]?.id);
-    setMcpServers(servers);
   };
 
   const handleOpenProject = async () => {
@@ -683,19 +681,7 @@ export const App: React.FC = () => {
         </div>
       </header>
 
-      {statusToast && (
-        <div
-          style={{
-            background: "rgba(56, 189, 248, 0.14)",
-            borderBottom: "1px solid rgba(56, 189, 248, 0.35)",
-            padding: "5px 16px",
-            fontSize: 12,
-            color: "#bae6fd",
-          }}
-        >
-          {statusToast}
-        </div>
-      )}
+      {statusToast && <div className="toast-floating">{statusToast}</div>}
 
       <div className="studio-body">
         {/* Left Sidebar */}
@@ -815,7 +801,7 @@ export const App: React.FC = () => {
                   title={avail?.reason ?? "Checking availability..."}
                 >
                   <div className="agent-card-top">
-                    <div style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: 6, flex: 1, minWidth: 0 }}>
                       <span
                         className={`agent-dot ${st?.status === "working" ? "working" : ""}`}
                         style={{
@@ -823,51 +809,11 @@ export const App: React.FC = () => {
                           color: agent.color,
                         }}
                       />
-                      <strong style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                      <strong style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", flex: 1, minWidth: 0 }}>
                         {agent.name}
                       </strong>
-                      {agent.driver === "api" ? (
-                        <span className="badge badge-api">api</span>
-                      ) : (
-                        <div className="driver-toggle" title="Chuyển chế độ gọi agent này qua CLI hoặc qua MCP">
-                          <button
-                            type="button"
-                            className={agent.driver === "cli" ? "active-cli" : ""}
-                            onClick={() => void handleSwitchAgentDriver(agent, "cli")}
-                            title="Gọi agent này trực tiếp qua CLI cài trên máy"
-                          >
-                            CLI
-                          </button>
-                          <button
-                            type="button"
-                            className={agent.driver === "mcp" ? "active-mcp" : ""}
-                            onClick={() => void handleSwitchAgentDriver(agent, "mcp")}
-                            title="Gọi agent này thông qua MCP Server đã kết nối"
-                          >
-                            MCP
-                          </button>
-                        </div>
-                      )}
                     </div>
-                    <div style={{ display: "flex", alignItems: "center", gap: 3 }}>
-                      <button
-                        type="button"
-                        className="btn btn-sm"
-                        disabled={!isAvailable}
-                        style={{
-                          padding: "2px 4px",
-                          background: isProjManager ? "rgba(245, 158, 11, 0.25)" : undefined,
-                          borderColor: isProjManager ? "#f59e0b" : undefined,
-                        }}
-                        onClick={() => void handleToggleManager(agent)}
-                        title={
-                          isProjManager
-                            ? `Đang là Manager của "${activeProject?.name ?? "project"}" (bấm để tắt cờ Manager)`
-                            : `Đặt làm Manager cho "${activeProject?.name ?? "project"}": nhận yêu cầu trước rồi chia việc cho các agent khác để tiết kiệm token`
-                        }
-                      >
-                        <Crown size={11} color={isProjManager ? "#fbbf24" : "#64748b"} />
-                      </button>
+                    <div style={{ display: "flex", alignItems: "center", gap: 4, flexShrink: 0 }}>
                       <input
                         type="checkbox"
                         checked={isAvailable && agent.enabled}
@@ -890,19 +836,58 @@ export const App: React.FC = () => {
                     </div>
                   </div>
 
-                  {/* Project Role Flag + Model + Effort strip */}
-                  {(isProjManager || roleLabel || effModel) && (
-                    <div style={{ display: "flex", flexWrap: "wrap", gap: 4, marginTop: 5 }}>
-                      {isProjManager && <span className="badge badge-cli">👑 Manager</span>}
-                      {roleLabel && <span className="badge badge-private">{roleLabel}</span>}
-                      {effModel && (
-                        <span style={{ fontSize: 10, color: "#94a3b8" }}>
-                          {effModel}
-                          {effLevel ? ` · ${effLevel}` : ""}
-                        </span>
-                      )}
-                    </div>
-                  )}
+                  {/* Row 2: CLI/MCP Toggle + Manager Crown + Project Role Flag + Model/Effort */}
+                  <div style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 4, marginTop: 6 }}>
+                    {agent.driver === "api" ? (
+                      <span className="badge badge-api">api</span>
+                    ) : (
+                      <div className="driver-toggle" title="Chuyển chế độ gọi agent này qua CLI hoặc qua MCP">
+                        <button
+                          type="button"
+                          className={agent.driver === "cli" ? "active-cli" : ""}
+                          onClick={() => void handleSwitchAgentDriver(agent, "cli")}
+                          title="Gọi agent này trực tiếp qua CLI cài trên máy"
+                        >
+                          CLI
+                        </button>
+                        <button
+                          type="button"
+                          className={agent.driver === "mcp" ? "active-mcp" : ""}
+                          onClick={() => void handleSwitchAgentDriver(agent, "mcp")}
+                          title="Gọi agent này thông qua MCP Server đã kết nối"
+                        >
+                          MCP
+                        </button>
+                      </div>
+                    )}
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      disabled={!isAvailable}
+                      style={{
+                        padding: "1px 5px",
+                        fontSize: 10,
+                        background: isProjManager ? "rgba(245, 158, 11, 0.25)" : undefined,
+                        borderColor: isProjManager ? "#f59e0b" : undefined,
+                      }}
+                      onClick={() => void handleToggleManager(agent)}
+                      title={
+                        isProjManager
+                          ? `Đang là Manager của "${activeProject?.name ?? "project"}" (bấm để tắt cờ Manager)`
+                          : `Đặt làm Manager cho "${activeProject?.name ?? "project"}": nhận yêu cầu trước rồi chia việc cho các agent khác để tiết kiệm token`
+                      }
+                    >
+                      <Crown size={10} color={isProjManager ? "#fbbf24" : "#64748b"} />
+                      {isProjManager && <span style={{ color: "#fbbf24" }}>Mgr</span>}
+                    </button>
+                    {roleLabel && <span className="badge badge-private">{roleLabel}</span>}
+                    {effModel && (
+                      <span style={{ fontSize: 10, color: "#94a3b8" }}>
+                        {effModel}
+                        {effLevel ? ` · ${effLevel}` : ""}
+                      </span>
+                    )}
+                  </div>
 
                   <div
                     style={{
@@ -1078,7 +1063,9 @@ export const App: React.FC = () => {
                         )}
                       </div>
                     </div>
-                    <MarkdownView content={lane.error ? lane.error : lane.text || "..."} />
+                    <div className="lane-card-body">
+                      <MarkdownView content={lane.error ? lane.error : lane.text || "..."} />
+                    </div>
                   </div>
                 ))}
               </div>
@@ -1096,19 +1083,21 @@ export const App: React.FC = () => {
                 display: "flex",
                 flexDirection: "column",
                 gap: 6,
+                maxHeight: "30vh",
+                overflowY: "auto",
               }}
             >
               {pendingApprovals.map((req) => (
                 <div
                   key={req.id}
-                  style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10 }}
+                  style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, minWidth: 0 }}
                 >
-                  <div style={{ fontSize: 12 }}>
+                  <div style={{ fontSize: 12, minWidth: 0, overflowWrap: "anywhere" }}>
                     <ShieldAlert size={13} color="#fbbf24" style={{ verticalAlign: "middle", marginRight: 6 }} />
                     <strong>{req.agentName}</strong> wants to run <code>{req.toolName}</code>{" "}
                     <span style={{ color: "#94a3b8" }}>{JSON.stringify(req.args).slice(0, 120)}</span>
                   </div>
-                  <div style={{ display: "flex", gap: 6 }}>
+                  <div style={{ display: "flex", gap: 6, flexShrink: 0 }}>
                     <button
                       className="btn btn-sm btn-primary"
                       onClick={() => void api.resolveApproval(req.id, true)}
@@ -1247,7 +1236,8 @@ export const App: React.FC = () => {
               >
                 <Send size={14} /> Send
               </button>
-              {Object.values(lanes).some((l) => !l.error) && (
+              {(Object.values(lanes).some((l) => !l.error) ||
+                Object.values(agentStates).some((s) => s.status === "working")) && (
                 <button
                   className="btn"
                   style={{ height: 42, borderColor: "#f43f5e", color: "#fb7185" }}
@@ -1336,11 +1326,15 @@ export const App: React.FC = () => {
                     {isDesktop ? (
                       <span>Loading embedded Gemini Web...</span>
                     ) : (
-                      <div style={{ padding: 14, textAlign: "center", fontSize: 12 }}>
+                      <div style={{ padding: 14, textAlign: "center", fontSize: 12, width: "100%", overflow: "hidden" }}>
                         <p style={{ margin: "0 0 8px", color: "#cbd5e1" }}>
                           Run <strong>HiveMindStudio Desktop</strong> to embed <code>gemini.google.com</code> directly here.
                         </p>
-                        {geminiBrief && <pre className="code-block">{geminiBrief}</pre>}
+                        {geminiBrief && (
+                          <pre className="code-block" style={{ maxHeight: 280, textAlign: "left" }}>
+                            {geminiBrief}
+                          </pre>
+                        )}
                       </div>
                     )}
                   </div>
@@ -1539,8 +1533,14 @@ export const App: React.FC = () => {
                             </button>
                           </div>
                         </div>
-                        <div style={{ fontSize: 10, color: "#94a3b8", marginTop: 4 }}>{s.command}</div>
-                        {s.error && <div style={{ fontSize: 10, color: "#f43f5e", marginTop: 4 }}>{s.error}</div>}
+                        <div style={{ fontSize: 10, color: "#94a3b8", marginTop: 4, overflowWrap: "anywhere" }}>
+                          {s.command}
+                        </div>
+                        {s.error && (
+                          <div style={{ fontSize: 10, color: "#f43f5e", marginTop: 4, overflowWrap: "anywhere" }}>
+                            {s.error}
+                          </div>
+                        )}
                         {s.tools.length > 0 && (
                           <div style={{ fontSize: 10, color: "#cbd5e1", marginTop: 5 }}>
                             Tools: {s.tools.map((t) => t.name).join(", ")}
@@ -1639,7 +1639,11 @@ export const App: React.FC = () => {
                     ))
                   )}
 
-                  {selectedDiff && <pre className="code-block">{selectedDiff}</pre>}
+                  {selectedDiff && (
+                    <pre className="code-block" style={{ flexShrink: 0, maxHeight: "60vh", overflow: "auto" }}>
+                      {selectedDiff}
+                    </pre>
+                  )}
                 </>
               )}
 

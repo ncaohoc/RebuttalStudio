@@ -1,21 +1,39 @@
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import type { QuotaWindow, UsageSample } from "@hivemind/shared";
 import { resolveCliExecutable } from "./agentDoctor.js";
 import type { CliRunContext, DriverResult } from "./types.js";
 
-/**
- * Fix P0 #2: Always pass prompts via stdin (never unescaped CLI args through cmd.exe shell)
- * so `<hivemind_shared_context_delta>`, `&`, quotes, and multiline prompts work safely on Windows
- * without cmd.exe syntax errors or command injection.
- */
+const SAFE_MODEL_RE = /^[\w.:/@-]+$/;
+
+function sanitizeModelArg(model?: string): string | undefined {
+  const trimmed = model?.trim();
+  if (!trimmed) return undefined;
+  return SAFE_MODEL_RE.test(trimmed) ? trimmed : undefined;
+}
+
+function killProcessTree(pid: number | undefined): void {
+  if (!pid) return;
+  if (process.platform === "win32") {
+    execFile("taskkill", ["/PID", String(pid), "/T", "/F"], () => {});
+  } else {
+    try {
+      process.kill(pid, "SIGTERM");
+    } catch {
+      // ignore
+    }
+  }
+}
+
 function buildCliInvocation(ctx: CliRunContext): { command: string; args: string[]; useStdin: boolean } {
   const preset = ctx.agent.cliPreset ?? "custom";
+  const safeModel = sanitizeModelArg(ctx.agent.model);
 
   if (preset === "claude") {
-    // Claude Code reads prompt cleanly from stdin when -p is passed with no positional prompt
     const args = ["-p", "--output-format", "stream-json", "--verbose"];
-    if (ctx.agent.model?.trim()) args.push("--model", ctx.agent.model.trim());
-    if (ctx.agent.effort?.trim()) args.push("--effort", ctx.agent.effort.trim());
+    if (safeModel) args.push("--model", safeModel);
+    if (ctx.agent.effort && /^(low|medium|high)$/.test(ctx.agent.effort)) {
+      args.push("--effort", ctx.agent.effort);
+    }
     if (ctx.cliSessionId) {
       args.push("--resume", ctx.cliSessionId);
     }
@@ -24,24 +42,26 @@ function buildCliInvocation(ctx: CliRunContext): { command: string; args: string
   }
 
   if (preset === "codex") {
-    // Codex exec reads prompt from stdin with `-`
     const args = ["exec", "--json"];
-    if (ctx.agent.model?.trim()) args.push("--model", ctx.agent.model.trim());
+    if (safeModel) args.push("--model", safeModel);
+    if (ctx.agent.effort && /^(low|medium|high)$/.test(ctx.agent.effort)) {
+      args.push("-c", `model_reasoning_effort=${ctx.agent.effort}`);
+    }
     if (ctx.agent.cliArgs?.length) args.push(...ctx.agent.cliArgs);
     args.push("-");
     return { command: ctx.agent.cliCommand || "codex", args, useStdin: true };
   }
 
   if (preset === "gemini") {
-    const args = ["-p", ""];
-    if (ctx.agent.model?.trim()) args.push("--model", ctx.agent.model.trim());
+    const args: string[] = [];
+    if (safeModel) args.push("--model", safeModel);
     if (ctx.agent.cliArgs?.length) args.push(...ctx.agent.cliArgs);
     return { command: ctx.agent.cliCommand || "gemini", args, useStdin: true };
   }
 
   if (preset === "qwen") {
-    const args = ["-p", ""];
-    if (ctx.agent.model?.trim()) args.push("--model", ctx.agent.model.trim());
+    const args: string[] = [];
+    if (safeModel) args.push("--model", safeModel);
     if (ctx.agent.cliArgs?.length) args.push(...ctx.agent.cliArgs);
     return { command: ctx.agent.cliCommand || "qwen", args, useStdin: true };
   }
@@ -66,18 +86,18 @@ export async function runCliAgent(ctx: CliRunContext): Promise<DriverResult> {
   return new Promise<DriverResult>((resolve, reject) => {
     const child = spawn(command, args, {
       cwd: ctx.workspacePath,
-      // Only invoke shell for .cmd/.bat shims; args contain NO user prompt text (sent via stdin!)
       shell: isCmd,
       env: { ...process.env },
     });
 
-    // Support Stop / AbortSignal + safety timeout (10 minutes)
+    // Prevent EPIPE crash if CLI exits before stdin finishes writing
+    child.stdin.on("error", () => {});
+    // Prevent multibyte UTF-8 (Vietnamese) corruption across chunk boundaries
+    child.stdout.setEncoding("utf8");
+    child.stderr.setEncoding("utf8");
+
     const onAbort = () => {
-      try {
-        child.kill();
-      } catch {
-        // ignore
-      }
+      killProcessTree(child.pid);
       reject(new Error("Agent run stopped by user."));
     };
     if (ctx.signal) {
@@ -88,11 +108,7 @@ export async function runCliAgent(ctx: CliRunContext): Promise<DriverResult> {
       ctx.signal.addEventListener("abort", onAbort, { once: true });
     }
     const timeout = setTimeout(() => {
-      try {
-        child.kill();
-      } catch {
-        // ignore
-      }
+      killProcessTree(child.pid);
       reject(new Error(`CLI "${command}" timed out after 10 minutes.`));
     }, 10 * 60_000);
 
@@ -101,6 +117,7 @@ export async function runCliAgent(ctx: CliRunContext): Promise<DriverResult> {
     let lineBuf = "";
     let cliSessionId = ctx.cliSessionId;
     let usage: UsageSample | undefined;
+    let streamError: string | undefined;
     const quotaWindows: QuotaWindow[] = [];
 
     const handleJsonLine = (line: string): boolean => {
@@ -109,7 +126,6 @@ export async function runCliAgent(ctx: CliRunContext): Promise<DriverResult> {
       try {
         const obj = JSON.parse(trimmed) as Record<string, unknown>;
 
-        // Claude Code stream-json format (including rate_limit_event!)
         if (preset === "claude") {
           if (typeof obj.session_id === "string") {
             cliSessionId = obj.session_id;
@@ -151,6 +167,9 @@ export async function runCliAgent(ctx: CliRunContext): Promise<DriverResult> {
               }
             }
           } else if (obj.type === "result") {
+            if (obj.is_error === true) {
+              streamError = typeof obj.result === "string" ? obj.result : "Claude CLI returned an error.";
+            }
             if (typeof obj.result === "string" && !collectedText) {
               collectedText = obj.result;
               ctx.callbacks.onChunk(obj.result, "text");
@@ -167,9 +186,13 @@ export async function runCliAgent(ctx: CliRunContext): Promise<DriverResult> {
           return true;
         }
 
-        // Codex exec --json format
         if (preset === "codex") {
-          if (obj.type === "item.completed" && obj.item && typeof obj.item === "object") {
+          if (obj.type === "turn.failed") {
+            streamError =
+              typeof obj.error === "string"
+                ? obj.error
+                : (obj.error as { message?: string } | undefined)?.message ?? "Codex turn failed.";
+          } else if (obj.type === "item.completed" && obj.item && typeof obj.item === "object") {
             const item = obj.item as { type?: string; text?: string };
             if (item.type === "agent_message" && item.text) {
               collectedText += item.text;
@@ -192,8 +215,7 @@ export async function runCliAgent(ctx: CliRunContext): Promise<DriverResult> {
       }
     };
 
-    child.stdout.on("data", (chunk: Buffer) => {
-      const str = chunk.toString("utf8");
+    child.stdout.on("data", (str: string) => {
       if (preset === "claude" || preset === "codex") {
         lineBuf += str;
         const lines = lineBuf.split(/\r?\n/);
@@ -210,8 +232,7 @@ export async function runCliAgent(ctx: CliRunContext): Promise<DriverResult> {
       }
     });
 
-    child.stderr.on("data", (chunk: Buffer) => {
-      const str = chunk.toString("utf8");
+    child.stderr.on("data", (str: string) => {
       stderrBuf += str;
       ctx.callbacks.onChunk(str, "stderr");
     });
@@ -238,6 +259,10 @@ export async function runCliAgent(ctx: CliRunContext): Promise<DriverResult> {
           collectedText += lineBuf;
           ctx.callbacks.onChunk(lineBuf, "text");
         }
+      }
+      if (streamError) {
+        reject(new Error(streamError));
+        return;
       }
       if (code !== 0 && !collectedText.trim()) {
         reject(new Error(`CLI "${command}" exited with code ${code}: ${stderrBuf.trim()}`));

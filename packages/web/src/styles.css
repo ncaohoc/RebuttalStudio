@@ -67,11 +67,16 @@ html, body, #root {
   border-radius: 6px;
   padding: 4px 10px;
   color: var(--text-1);
-  max-width: 340px;
+  max-width: 300px;
+  min-width: 0;
+  cursor: pointer;
+}
+
+.workspace-pill span {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  cursor: pointer;
+  min-width: 0;
 }
 
 .workspace-pill:hover {
@@ -82,7 +87,14 @@ html, body, #root {
   display: flex;
   align-items: center;
   gap: 8px;
+  flex: 1;
+  min-width: 0;
   overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.usage-strip::-webkit-scrollbar {
+  display: none;
 }
 
 .usage-chip {
@@ -96,21 +108,25 @@ html, body, #root {
   font-size: 11px;
   color: var(--text-1);
   white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .studio-body {
   display: flex;
   flex: 1;
   min-height: 0;
+  min-width: 0;
+  position: relative;
 }
 
 .sidebar {
-  width: 260px;
+  width: 280px;
   background: var(--bg-1);
   border-right: 1px solid var(--border);
   display: flex;
   flex-direction: column;
   overflow-y: auto;
+  overflow-x: hidden;
   flex-shrink: 0;
 }
 
@@ -302,14 +318,22 @@ html, body, #root {
 .event-content {
   white-space: pre-wrap;
   word-break: break-word;
+  overflow-wrap: anywhere;
   line-height: 1.55;
   color: var(--text-0);
   font-size: 13px;
 }
 
+.event-content pre {
+  white-space: pre;
+  word-break: normal;
+  overflow-wrap: normal;
+  overflow-x: auto;
+}
+
 .parallel-lanes {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
   gap: 10px;
 }
 
@@ -318,6 +342,12 @@ html, body, #root {
   border: 1px solid rgba(56, 189, 248, 0.4);
   border-radius: 10px;
   padding: 10px 12px;
+  min-width: 0;
+}
+
+.lane-card-body {
+  max-height: 320px;
+  overflow-y: auto;
 }
 
 .composer {
@@ -352,6 +382,7 @@ html, body, #root {
 
 .composer textarea {
   flex: 1;
+  min-width: 0;
   background: var(--bg-0);
   border: 1px solid var(--border);
   border-radius: 8px;
@@ -370,12 +401,28 @@ html, body, #root {
 }
 
 .right-panel {
-  width: 440px;
+  width: clamp(320px, 30vw, 440px);
+  min-width: 0;
   background: var(--bg-1);
   border-left: 1px solid var(--border);
   display: flex;
   flex-direction: column;
   flex-shrink: 0;
+}
+
+@media (max-width: 1180px) {
+  .sidebar {
+    width: 248px;
+  }
+  .right-panel {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: min(400px, 85vw);
+    z-index: 40;
+    box-shadow: -8px 0 24px rgba(0, 0, 0, 0.55);
+  }
 }
 
 .panel-tabs {
@@ -418,7 +465,7 @@ html, body, #root {
 
 .gemini-host-box {
   flex: 1;
-  min-height: 360px;
+  min-height: 320px;
   border-radius: 8px;
   border: 1px solid var(--border);
   background: #060911;
@@ -427,6 +474,7 @@ html, body, #root {
   justify-content: center;
   color: var(--text-2);
   position: relative;
+  overflow: hidden;
 }
 
 .btn {
@@ -441,6 +489,8 @@ html, body, #root {
   align-items: center;
   gap: 5px;
   font-weight: 500;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .btn:hover {
@@ -481,8 +531,10 @@ html, body, #root {
 }
 
 .modal {
-  width: 460px;
-  max-width: 92vw;
+  width: 560px;
+  max-width: 94vw;
+  max-height: 90vh;
+  overflow-y: auto;
   background: var(--bg-1);
   border: 1px solid var(--border);
   border-radius: 12px;
@@ -496,6 +548,7 @@ html, body, #root {
   display: flex;
   flex-direction: column;
   gap: 4px;
+  min-width: 0;
 }
 
 .field label {
@@ -507,6 +560,8 @@ html, body, #root {
 .field input,
 .field select,
 .field textarea {
+  width: 100%;
+  min-width: 0;
   background: var(--bg-0);
   border: 1px solid var(--border);
   border-radius: 6px;
@@ -516,14 +571,29 @@ html, body, #root {
   font-size: 12px;
 }
 
+.toast-floating {
+  position: fixed;
+  bottom: 16px;
+  left: 16px;
+  z-index: 200;
+  max-width: min(460px, 85vw);
+  background: #0f2438;
+  border: 1px solid rgba(56, 189, 248, 0.5);
+  border-radius: 8px;
+  padding: 8px 14px;
+  font-size: 12px;
+  color: #bae6fd;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+}
+
 pre.code-block {
   background: var(--bg-0);
   border: 1px solid var(--border);
   border-radius: 8px;
   padding: 10px;
   font-size: 11px;
-  overflow-x: auto;
-  white-space: pre-wrap;
+  overflow: auto;
+  white-space: pre;
   color: var(--text-1);
   margin: 0;
 }

@@ -458,15 +458,21 @@ export class HiveOrchestrator extends EventEmitter {
 
   async syncMcpServers(sessionId?: string): Promise<McpServerStatus[]> {
     const session = sessionId ? this.store.getSession(sessionId) : null;
-    return this.mcpHost.syncAndConnect(session?.workspacePath);
+    const statuses = await this.mcpHost.syncAndConnect(session?.workspacePath);
+    await this.refreshAvailability(false);
+    return statuses;
   }
 
   async addMcpServer(cfg: McpServerConfig): Promise<McpServerStatus[]> {
-    return this.mcpHost.addServerConfig(cfg);
+    const statuses = await this.mcpHost.addServerConfig(cfg);
+    await this.refreshAvailability(false);
+    return statuses;
   }
 
   removeMcpServer(name: string): McpServerStatus[] {
-    return this.mcpHost.removeServerConfig(name);
+    const statuses = this.mcpHost.removeServerConfig(name);
+    void this.refreshAvailability(false);
+    return statuses;
   }
 
   getApprovalPolicy(): ApprovalPolicy {
@@ -585,7 +591,21 @@ export class HiveOrchestrator extends EventEmitter {
 
     const project = session.projectId ? this.store.getProject(session.projectId) : null;
     const projectManagerId = project?.managerAgentId;
-    const hasExplicitMention = /@[a-zA-Z0-9_-]+/.test(req.content) || Boolean(req.targetAgentIds?.length);
+    const readyAgents = this.store
+      .listAgents()
+      .filter((a) => a.enabled && (this.availabilityMap.get(a.id)?.available ?? false));
+
+    // Only treat @mention as explicit if it matches @all or an actual enabled agent (not emails or @types/node)
+    const mentionedHandles = Array.from(req.content.matchAll(/@([a-zA-Z0-9_-]+)/g)).map((m) =>
+      m[1].toLowerCase()
+    );
+    const hasExplicitMention =
+      Boolean(req.targetAgentIds?.length) ||
+      mentionedHandles.includes("all") ||
+      mentionedHandles.some((h) =>
+        readyAgents.some((a) => a.handle.toLowerCase() === h || a.id.toLowerCase() === h)
+      );
+
     const targets = this.resolveTargets(
       req.content,
       req.targetAgentIds,
@@ -609,10 +629,6 @@ export class HiveOrchestrator extends EventEmitter {
     const useWorktrees = Boolean(req.useWorktrees) && targets.length > 1;
     const transport: DispatchTransport = req.transport ?? "auto";
 
-    // Check if this turn is routed to the Project's Manager agent for Lead-Worker delegation
-    const readyAgents = this.store
-      .listAgents()
-      .filter((a) => a.enabled && (this.availabilityMap.get(a.id)?.available ?? false));
     const isTargetManager =
       targets.length === 1 &&
       (projectManagerId

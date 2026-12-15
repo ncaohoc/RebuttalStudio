@@ -75,6 +75,10 @@ export function buildFrozenSystemPrompt(
     `- Keep responses concise, accurate, and directly actionable.`,
   ];
 
+  if (agent.roleFlag?.trim()) {
+    parts.push(`Assigned Project Role: [${agent.roleFlag.trim()}]. Focus on this role's responsibilities.`);
+  }
+
   if (scopes && scopes.length > 0) {
     parts.push(
       `- PARALLEL SCOPE LOCK: You are running in parallel with peer agents. Only modify files matching your assigned scope(s): ${scopes.join(", ")}. Do not edit files outside your scope.`
@@ -213,6 +217,14 @@ export function compileDeltaForCliAgent(params: {
         lines.join("\n\n") +
         `\n</${tag}>`
     );
+  }
+
+  if (params.agent.roleFlag?.trim()) {
+    sections.push(`[ASSIGNED PROJECT ROLE]: ${params.agent.roleFlag.trim()}`);
+  }
+
+  if (params.agent.systemPrompt?.trim()) {
+    sections.push(`[AGENT INSTRUCTIONS]:\n${params.agent.systemPrompt.trim()}`);
   }
 
   if (params.scopes && params.scopes.length > 0) {

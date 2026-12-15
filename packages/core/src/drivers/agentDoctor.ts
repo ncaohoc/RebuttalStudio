@@ -101,14 +101,26 @@ export async function resolveCliExecutable(command: string, _preset?: CliPreset)
   }
 
   // 2. System PATH (where.exe / which)
+  // Fix P0: On Windows, where.exe lists the extensionless bash shim first and .cmd/.exe second.
+  // Prioritize .exe > .cmd > .bat so spawn() never fails with ENOENT on npm-installed CLIs.
   const finder = process.platform === "win32" ? "where.exe" : "which";
   try {
     const { stdout } = await execFileAsync(finder, [cmd], { timeout: 4000 });
-    const firstLine = stdout
+    const lines = stdout
       .split(/\r?\n/)
       .map((l) => l.trim())
-      .find(Boolean);
-    if (firstLine) return firstLine;
+      .filter(Boolean);
+    if (lines.length > 0) {
+      if (process.platform === "win32") {
+        const preferred =
+          lines.find((l) => /\.exe$/i.test(l)) ??
+          lines.find((l) => /\.cmd$/i.test(l)) ??
+          lines.find((l) => /\.bat$/i.test(l)) ??
+          lines[0];
+        return preferred;
+      }
+      return lines[0];
+    }
   } catch {
     // fall through to standard user bin directories
   }

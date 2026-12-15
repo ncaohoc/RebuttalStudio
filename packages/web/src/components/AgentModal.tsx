@@ -60,6 +60,7 @@ export const AgentModal: React.FC<Props> = ({ initial, projectRole, onClose, onS
         apiKeyEnv: driver === "api" && apiKeyEnv.trim() ? apiKeyEnv.trim() : undefined,
         cliPreset: driver === "cli" ? cliPreset : initial?.cliPreset,
         cliCommand: driver === "cli" ? cliCommand.trim() : initial?.cliCommand,
+        cliArgs: initial?.cliArgs,
         mcpServerName: mcpServerName.trim() || undefined,
         mcpToolName: mcpToolName.trim() || undefined,
         mcpPromptArg: mcpPromptArg.trim() || undefined,
@@ -89,7 +90,7 @@ export const AgentModal: React.FC<Props> = ({ initial, projectRole, onClose, onS
           </button>
         </div>
 
-        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 8 }}>
           <div className="field">
             <label>Display Name</label>
             <input value={name} onChange={(e) => setName(e.target.value)} required />
@@ -100,7 +101,7 @@ export const AgentModal: React.FC<Props> = ({ initial, projectRole, onClose, onS
           </div>
         </div>
 
-        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 8 }}>
           <div className="field">
             <label>Driver Mode</label>
             <select value={driver} onChange={(e) => setDriver(e.target.value as DriverKind)}>
@@ -116,7 +117,7 @@ export const AgentModal: React.FC<Props> = ({ initial, projectRole, onClose, onS
         </div>
 
         {driver === "cli" ? (
-          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 8 }}>
             <div className="field">
               <label>CLI Preset</label>
               <select
@@ -141,7 +142,7 @@ export const AgentModal: React.FC<Props> = ({ initial, projectRole, onClose, onS
             </div>
           </div>
         ) : driver === "mcp" ? (
-          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 8 }}>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: 8 }}>
             <div className="field">
               <label>MCP Server Name</label>
               <input
@@ -169,7 +170,7 @@ export const AgentModal: React.FC<Props> = ({ initial, projectRole, onClose, onS
           </div>
         ) : (
           <>
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 8 }}>
               <div className="field">
                 <label>API Provider</label>
                 <select value={provider} onChange={(e) => setProvider(e.target.value as ApiProvider)}>
@@ -192,10 +193,15 @@ export const AgentModal: React.FC<Props> = ({ initial, projectRole, onClose, onS
                 placeholder="e.g. http://localhost:11434/v1"
               />
             </div>
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 8 }}>
               <div className="field">
                 <label>API Key (direct)</label>
-                <input type="password" value={apiKey} onChange={(e) => setApiKey(e.target.value)} />
+                <input
+                  type="password"
+                  value={apiKey}
+                  onChange={(e) => setApiKey(e.target.value)}
+                  placeholder={initial?.hasApiKey ? "•••••••• (saved)" : ""}
+                />
               </div>
               <div className="field">
                 <label>Or Env Var Name</label>
@@ -209,7 +215,7 @@ export const AgentModal: React.FC<Props> = ({ initial, projectRole, onClose, onS
           </>
         )}
 
-        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 8 }}>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: 8 }}>
           <div className="field">
             <label>Project Role Flag</label>
             <input
@@ -236,7 +242,7 @@ export const AgentModal: React.FC<Props> = ({ initial, projectRole, onClose, onS
           </div>
         </div>
 
-        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr 1fr", gap: 8 }}>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 8 }}>
           <div className="field">
             <label>Plan Label</label>
             <input
