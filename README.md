@@ -6,6 +6,11 @@
 
 **HiveMindStudio** is a local-first **Multi-Agent Studio** built on a **Blackboard Architecture (Single Source of Truth)** so multiple AI agents from different providers (**Claude Code, Codex CLI, Gemini CLI, Qwen Code CLI, Antigravity CLI, OpenAI, Anthropic, Ollama...**) share a unified conversation & workspace context **without routing chat history through MCP**.
 
+<p align="center">
+  <img src="docs/ai-debate-meme.jpg" alt="Let the AIs argue it out so you ship cleaner code" width="360" /><br />
+  <em>"OBJECTION!!" — Put Claude, Antigravity, Codex, Gemini &amp; Qwen in the same room so they review, roast, and refine each other's work before it touches your repo.</em>
+</p>
+
 ![Claude Code and Antigravity answering in one conversation, each in its own Git worktree](docs/group-chat.png)
 
 ## Key features

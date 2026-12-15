@@ -1,60 +1,17 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
   <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="64" y2="64" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#111827" />
-      <stop offset="100%" stop-color="#070A12" />
+    <linearGradient id="hiveCore" x1="16" y1="12" x2="48" y2="52" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F59E0B" />
+      <stop offset="50%" stop-color="#38BDF8" />
+      <stop offset="100%" stop-color="#A855F7" />
     </linearGradient>
-    <linearGradient id="gold" x1="20" y1="16" x2="44" y2="48" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#FDE68A" />
-      <stop offset="55%" stop-color="#F59E0B" />
-      <stop offset="100%" stop-color="#D97706" />
-    </linearGradient>
-    <radialGradient id="glow" cx="50%" cy="50%" r="45%">
-      <stop offset="0%" stop-color="#F59E0B" stop-opacity="0.28" />
-      <stop offset="100%" stop-color="#F59E0B" stop-opacity="0" />
-    </radialGradient>
   </defs>
-
-  <!-- Minimal dark rounded icon -->
-  <rect width="64" height="64" rx="15" fill="url(#bg)" />
-  <rect x="0.75" y="0.75" width="62.5" height="62.5" rx="14.25" stroke="#1F2937" stroke-width="1.5" />
-
-  <!-- Soft amber ambient glow -->
-  <circle cx="32" cy="32" r="22" fill="url(#glow)" />
-
-  <!-- Minimalist Dual-Hemisphere Brain made of 6 clean Hexagonal Hive Cells -->
-  <g stroke="#64748B" stroke-width="1.5" fill="#1E293B" fill-opacity="0.45" stroke-linejoin="round">
-    <!-- Left hemisphere -->
-    <polygon points="24,14 30,17.5 30,24.5 24,28 18,24.5 18,17.5" />
-    <polygon points="18,25 24,28.5 24,35.5 18,39 12,35.5 12,28.5" />
-    <polygon points="24,36 30,39.5 30,46.5 24,50 18,46.5 18,39.5" />
-    <!-- Right hemisphere -->
-    <polygon points="40,14 46,17.5 46,24.5 40,28 34,24.5 34,17.5" />
-    <polygon points="46,25 52,28.5 52,35.5 46,39 40,35.5 40,28.5" />
-    <polygon points="40,36 46,39.5 46,46.5 40,50 34,46.5 34,39.5" />
-  </g>
-
-  <!-- Clean neural links from hemisphere nodes to the collective core -->
-  <g stroke="url(#gold)" stroke-width="1.25" stroke-linecap="round" opacity="0.65">
-    <line x1="24" y1="21" x2="32" y2="32" />
-    <line x1="18" y1="32" x2="32" y2="32" />
-    <line x1="24" y1="43" x2="32" y2="32" />
-    <line x1="40" y1="21" x2="32" y2="32" />
-    <line x1="46" y1="32" x2="32" y2="32" />
-    <line x1="40" y1="43" x2="32" y2="32" />
-  </g>
-
-  <!-- Subtle node dots -->
-  <g fill="#CBD5E1">
-    <circle cx="24" cy="21" r="1.6" />
-    <circle cx="18" cy="32" r="1.6" />
-    <circle cx="24" cy="43" r="1.6" />
-    <circle cx="40" cy="21" r="1.6" />
-    <circle cx="46" cy="32" r="1.6" />
-    <circle cx="40" cy="43" r="1.6" />
-  </g>
-
-  <!-- Central HiveMind Core (Golden Hex + Crisp Spark) -->
-  <polygon points="32,23.5 39.2,27.75 39.2,36.25 32,40.5 24.8,36.25 24.8,27.75" fill="#0B101D" stroke="url(#gold)" stroke-width="1.8" stroke-linejoin="round" />
-  <path d="M32 26.8 L33.3 30.7 L37.2 32 L33.3 33.3 L32 37.2 L30.7 33.3 L26.8 32 L30.7 30.7 Z" fill="url(#gold)" />
+  <rect width="64" height="64" rx="14" fill="#0B0F19" />
+  <!-- Outer connected hexagons -->
+  <polygon points="32,8 42,14 42,26 32,32 22,26 22,14" stroke="#F59E0B" stroke-width="2.2" fill="#F59E0B" fill-opacity="0.12" />
+  <polygon points="22,26 32,32 32,44 22,50 12,44 12,32" stroke="#10B981" stroke-width="2.2" fill="#10B981" fill-opacity="0.12" />
+  <polygon points="42,26 52,32 52,44 42,50 32,44 32,32" stroke="#38BDF8" stroke-width="2.2" fill="#38BDF8" fill-opacity="0.12" />
+  <!-- Central shared context core -->
+  <circle cx="32" cy="32" r="6" fill="url(#hiveCore)" />
+  <circle cx="32" cy="32" r="2.4" fill="#0B0F19" />
 </svg>
