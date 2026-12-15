@@ -278,6 +278,77 @@ export async function startHiveServer(options: StartServerOptions = {}) {
     })
   );
 
+  // --- Repo File Explorer (jailed to active session workspace) ---
+  const IGNORED_FS_DIRS = new Set(["node_modules", ".git", "dist", "build", ".next", ".venv", "__pycache__"]);
+  const BINARY_FS_RE = /\.(png|jpe?g|gif|webp|ico|pdf|zip|tar|gz|7z|exe|dll|so|dylib|mp4|mp3|wav|woff2?|ttf|eot|db|sqlite)$/i;
+
+  app.get<{ Params: { id: string }; Querystring: { dir?: string } }>(
+    "/api/sessions/:id/fs/list",
+    async (req, reply) => {
+      const session = orchestrator.getSession(req.params.id);
+      if (!session) return reply.code(404).send({ error: "Session not found" });
+      const root = path.resolve(session.workspacePath);
+      const relDir = (req.query.dir ?? "").replace(/^[/\\]+/, "");
+      const target = path.resolve(root, relDir);
+      if (!target.toLowerCase().startsWith(root.toLowerCase()) || !fs.existsSync(target)) {
+        return reply.code(400).send({ error: "Invalid directory" });
+      }
+      const entries = fs
+        .readdirSync(target, { withFileTypes: true })
+        .filter((e) => !(e.isDirectory() && IGNORED_FS_DIRS.has(e.name)))
+        .map((e) => {
+          const abs = path.join(target, e.name);
+          const rel = path.relative(root, abs).replace(/\\/g, "/");
+          let size = 0;
+          if (e.isFile()) {
+            try {
+              size = fs.statSync(abs).size;
+            } catch {
+              size = 0;
+            }
+          }
+          return {
+            name: e.name,
+            relPath: rel,
+            absPath: abs,
+            kind: e.isDirectory() ? ("folder" as const) : ("file" as const),
+            size,
+          };
+        })
+        .sort((a, b) => (a.kind === b.kind ? a.name.localeCompare(b.name) : a.kind === "folder" ? -1 : 1));
+      return { root, relDir, entries };
+    }
+  );
+
+  app.get<{ Params: { id: string }; Querystring: { path: string } }>(
+    "/api/sessions/:id/fs/read",
+    async (req, reply) => {
+      const session = orchestrator.getSession(req.params.id);
+      if (!session) return reply.code(404).send({ error: "Session not found" });
+      const root = path.resolve(session.workspacePath);
+      const rel = (req.query.path ?? "").replace(/^[/\\]+/, "");
+      const target = path.resolve(root, rel);
+      if (!target.toLowerCase().startsWith(root.toLowerCase()) || !fs.existsSync(target)) {
+        return reply.code(404).send({ error: "File not found" });
+      }
+      const stat = fs.statSync(target);
+      if (stat.isDirectory()) return reply.code(400).send({ error: "Path is a directory" });
+      if (BINARY_FS_RE.test(target) || stat.size > 512 * 1024) {
+        return { relPath: rel, absPath: target, isBinary: true, size: stat.size, content: "", truncated: false };
+      }
+      const raw = fs.readFileSync(target, "utf8");
+      const maxChars = 120_000;
+      return {
+        relPath: rel,
+        absPath: target,
+        isBinary: false,
+        size: stat.size,
+        content: raw.length > maxChars ? raw.slice(0, maxChars) : raw,
+        truncated: raw.length > maxChars,
+      };
+    }
+  );
+
   // --- Git Worktrees & Diff/Merge (Phase 3) ---
   app.get<{ Params: { id: string } }>("/api/sessions/:id/worktrees", async (req) => ({
     worktrees: await orchestrator.listSessionWorktrees(req.params.id),

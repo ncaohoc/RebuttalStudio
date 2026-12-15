@@ -60,6 +60,7 @@ import { AgentModal } from "./components/AgentModal";
 import { AgentRosterPage } from "./components/AgentRosterPage";
 import { MarkdownView } from "./components/MarkdownView";
 import { ProjectRolesTab } from "./components/ProjectRolesTab";
+import { RepoExplorerTab } from "./components/RepoExplorerTab";
 
 function formatResetCountdown(resetsAt: string | undefined, nowMs: number): string {
   if (!resetsAt) return "";
@@ -103,7 +104,7 @@ export const App: React.FC = () => {
   const [chatChitProjectId, setChatChitProjectId] = useState<string>("");
   const [chatChitSessions, setChatChitSessions] = useState<SessionInfo[]>([]);
   const [mainView, setMainView] = useState<MainView>("cook");
-  const [workspaceSubTab, setWorkspaceSubTab] = useState<"chat" | "roles">("chat");
+  const [workspaceSubTab, setWorkspaceSubTab] = useState<"chat" | "files" | "roles">("chat");
   const [events, setEvents] = useState<CanonicalEvent[]>([]);
   const [agents, setAgents] = useState<AgentConfig[]>([]);
   const [agentStates, setAgentStates] = useState<Record<string, AgentRuntimeState>>({});
@@ -1222,6 +1223,15 @@ export const App: React.FC = () => {
                     </button>
                     <button
                       type="button"
+                      className={workspaceSubTab === "files" ? "active-cli" : ""}
+                      style={{ fontSize: 11, padding: "4px 10px", display: "inline-flex", alignItems: "center", gap: 4 }}
+                      onClick={() => setWorkspaceSubTab("files")}
+                      title="Browse project repository files and inspect code"
+                    >
+                      <FolderOpen size={11} /> Files
+                    </button>
+                    <button
+                      type="button"
                       className={workspaceSubTab === "roles" ? "active-mcp" : ""}
                       style={{ fontSize: 11, padding: "4px 10px", display: "inline-flex", alignItems: "center", gap: 4 }}
                       onClick={() => setWorkspaceSubTab("roles")}
@@ -1233,7 +1243,19 @@ export const App: React.FC = () => {
                 )}
               </div>
 
-              {mainView === "cook" && workspaceSubTab === "roles" ? (
+              {mainView === "cook" && workspaceSubTab === "files" ? (
+                <RepoExplorerTab
+                  sessionId={activeSessionId}
+                  projectName={activeProject?.name ?? "Project"}
+                  onAttachToChat={(att) => {
+                    setAttachments((prev) =>
+                      prev.some((x) => x.path === att.path) ? prev : [...prev, att]
+                    );
+                    setWorkspaceSubTab("chat");
+                    notify(`Attached "${att.name}" to Chat.`);
+                  }}
+                />
+              ) : mainView === "cook" && workspaceSubTab === "roles" ? (
                 <ProjectRolesTab
                   project={activeProject}
                   readyAgents={readyAgents}

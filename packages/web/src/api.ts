@@ -198,6 +198,23 @@ export const api = {
       body: JSON.stringify({ approved }),
     }),
 
+  // Repo File Explorer
+  listRepoFiles: (sessionId: string, dir = "") =>
+    jsonFetch<{
+      root: string;
+      relDir: string;
+      entries: Array<{ name: string; relPath: string; absPath: string; kind: "file" | "folder"; size: number }>;
+    }>(`/api/sessions/${encodeURIComponent(sessionId)}/fs/list?dir=${encodeURIComponent(dir)}`),
+  readRepoFile: (sessionId: string, filePath: string) =>
+    jsonFetch<{
+      relPath: string;
+      absPath: string;
+      isBinary: boolean;
+      size: number;
+      content: string;
+      truncated: boolean;
+    }>(`/api/sessions/${encodeURIComponent(sessionId)}/fs/read?path=${encodeURIComponent(filePath)}`),
+
   // Worktrees
   listWorktrees: (sessionId: string) =>
     jsonFetch<{ worktrees: WorktreeInfo[] }>(`/api/sessions/${sessionId}/worktrees`),
