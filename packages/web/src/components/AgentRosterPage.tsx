@@ -7,6 +7,7 @@ import type {
   AgentUsageSummary,
   DriverKind,
 } from "@hivemind/shared";
+import { usageColor } from "../usageFormat";
 
 interface Props {
   agents: AgentConfig[];
@@ -104,7 +105,7 @@ export const AgentRosterPage: React.FC<Props> = ({
                     style={{
                       width: 10,
                       height: 10,
-                      background: isAvailable ? agent.color : "#475569",
+                      background: isAvailable ? agent.color : "var(--text-2)",
                       color: agent.color,
                     }}
                   />
@@ -183,7 +184,7 @@ export const AgentRosterPage: React.FC<Props> = ({
 
                 <span
                   className={`badge ${isAvailable ? "badge-shared" : "badge-cli"}`}
-                  style={{ color: isAvailable ? undefined : "#f87171" }}
+                  style={{ color: isAvailable ? undefined : "var(--rose)" }}
                 >
                   {isAvailable
                     ? used !== undefined
@@ -230,7 +231,7 @@ export const AgentRosterPage: React.FC<Props> = ({
                     className="progress-fill"
                     style={{
                       width: `${Math.min(100, used)}%`,
-                      background: used < 70 ? "#10b981" : used < 90 ? "#f59e0b" : "#f43f5e",
+                      background: usageColor(used),
                     }}
                   />
                 </div>

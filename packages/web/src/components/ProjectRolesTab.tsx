@@ -130,8 +130,8 @@ export const ProjectRolesTab: React.FC<Props> = ({
                       className="btn btn-sm"
                       style={{
                         background: isMgr ? "rgba(245, 158, 11, 0.22)" : undefined,
-                        borderColor: isMgr ? "#f59e0b" : undefined,
-                        color: isMgr ? "#fbbf24" : undefined,
+                        borderColor: isMgr ? "var(--amber)" : undefined,
+                        color: isMgr ? "var(--amber)" : undefined,
                       }}
                       onClick={() => void onToggleManager(agent)}
                       title={

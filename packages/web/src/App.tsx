@@ -6,6 +6,7 @@ import {
   ChevronDown,
   ChevronRight,
   Code2,
+  Crown,
   Eye,
   EyeOff,
   FileText,
@@ -23,14 +24,13 @@ import {
   Plus,
   RefreshCw,
   Send,
-  Share2,
+  SlidersHorizontal,
   ShieldAlert,
   Sparkles,
   Square,
   Sun,
   Trash2,
   Users,
-  Wrench,
   X,
 } from "lucide-react";
 import type {
@@ -58,27 +58,13 @@ import type {
 import { api, createWsUrl } from "./api";
 import { AgentModal } from "./components/AgentModal";
 import { AgentRosterPage } from "./components/AgentRosterPage";
+import { EventCard } from "./components/EventCard";
 import { MarkdownView } from "./components/MarkdownView";
+import { PopoverMenu } from "./components/PopoverMenu";
 import { ProjectRolesTab } from "./components/ProjectRolesTab";
 import { RepoExplorerTab } from "./components/RepoExplorerTab";
-
-function formatResetCountdown(resetsAt: string | undefined, nowMs: number): string {
-  if (!resetsAt) return "";
-  const target = Date.parse(resetsAt);
-  if (Number.isNaN(target)) return "";
-  const diffMs = target - nowMs;
-  if (diffMs <= 0) return "Reset elapsed, awaiting update";
-  const totalMin = Math.ceil(diffMs / 60_000);
-  const days = Math.floor(totalMin / 1440);
-  const hours = Math.floor((totalMin % 1440) / 60);
-  const mins = totalMin % 60;
-  const clock = new Date(target).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-  if (days > 0) {
-    const weekday = new Date(target).toLocaleDateString("en-US", { weekday: "short" });
-    return `Resets ${weekday}, ${clock}`;
-  }
-  return `Resets in ${hours > 0 ? `${hours}h ` : ""}${mins}m (${clock})`;
-}
+import { UsagePanel } from "./components/UsagePanel";
+import { usageColor } from "./usageFormat";
 
 interface StreamLane {
   runId: string;
@@ -725,10 +711,6 @@ export const App: React.FC = () => {
     setProjects(pList);
   };
 
-  const handleChangeWorkspace = async () => {
-    await handleOpenProject();
-  };
-
   const handleCompact = async () => {
     if (!activeSessionId) return;
     await api.compactSession(activeSessionId);
@@ -803,11 +785,11 @@ export const App: React.FC = () => {
             <img src="/logo.svg" alt="HiveMindStudio" width={24} height={24} />
             <span>HiveMindStudio</span>
           </div>
-          <div className="driver-toggle" style={{ height: 28, alignItems: "center" }}>
+          <div className="driver-toggle">
             <button
               type="button"
               className={mainView === "cook" ? "active-cli" : ""}
-              style={{ fontSize: 11, padding: "5px 10px", display: "inline-flex", alignItems: "center", gap: 5 }}
+             
               onClick={() => {
                 setMainView("cook");
                 if (activeProject && !sessions.some((s) => s.id === activeSessionId) && sessions[0]) {
@@ -821,7 +803,7 @@ export const App: React.FC = () => {
             <button
               type="button"
               className={mainView === "chat-chit" ? "active-cli" : ""}
-              style={{ fontSize: 11, padding: "5px 10px", display: "inline-flex", alignItems: "center", gap: 5 }}
+             
               onClick={() => void handleSwitchToChatChit()}
               title="Chat-Chit — Standalone multi-agent conversations outside coding projects"
             >
@@ -830,7 +812,7 @@ export const App: React.FC = () => {
             <button
               type="button"
               className={mainView === "gemini" ? "active-mcp" : ""}
-              style={{ fontSize: 11, padding: "5px 10px", display: "inline-flex", alignItems: "center", gap: 5 }}
+             
               onClick={() => setMainView("gemini")}
               title="Gemini Web — Dedicated full-view embedded gemini.google.com (0 token cost)"
             >
@@ -839,21 +821,13 @@ export const App: React.FC = () => {
             <button
               type="button"
               className={mainView === "roster" ? "active-mcp" : ""}
-              style={{ fontSize: 11, padding: "5px 10px", display: "inline-flex", alignItems: "center", gap: 5 }}
+             
               onClick={() => setMainView("roster")}
               title="Agent Roster — Global setup for CLIs, MCP agents, API keys, and quotas"
             >
               <Bot size={12} /> Roster ({readyAgents.length}/{agents.length})
             </button>
           </div>
-          <button
-            className="workspace-pill"
-            onClick={handleChangeWorkspace}
-            title="Open or switch to another project folder"
-          >
-            <FolderOpen size={13} color="var(--cyan)" />
-            <span>{activeProject?.name ?? activeSession?.workspacePath ?? "."}</span>
-          </button>
         </div>
 
         {/* Live Usage Strip — Unified % used + Plan label */}
@@ -861,8 +835,6 @@ export const App: React.FC = () => {
           {readyAgents.map((a) => {
             const u = usageByAgent[a.id];
             const used = u?.usedPercent;
-            const usedColor =
-              used === undefined ? "#cbd5e1" : used < 70 ? "#10b981" : used < 90 ? "#f59e0b" : "#f43f5e";
             return (
               <div
                 key={a.id}
@@ -870,26 +842,27 @@ export const App: React.FC = () => {
                 title={`${a.name}${u?.planLabel ? ` [${u.planLabel}]` : ""}: ${u?.windowTotalTokens?.toLocaleString() ?? 0} tok (${u?.windowHours ?? 5}h)`}
               >
                 <span className="agent-dot" style={{ background: a.color }} />
-                <span>
-                  {activeProject?.managerAgentId === a.id ? "👑 " : ""}@{a.handle}
-                </span>
-                {u?.planLabel && <span style={{ color: "#94a3b8", fontSize: 10 }}>[{u.planLabel}]</span>}
-                <strong style={{ color: usedColor }}>
-                  {used !== undefined
-                    ? `${used}%${used >= 90 ? " ⚠" : ""}`
-                    : `${(u?.windowTotalTokens ?? 0).toLocaleString()} tok`}
-                </strong>
+                <span>@{a.handle}</span>
+                {activeProject?.managerAgentId === a.id && (
+                  <Crown size={11} color="var(--amber)" aria-label="Project Manager" />
+                )}
+                {(used !== undefined || Boolean(u?.windowTotalTokens)) && (
+                  <strong style={{ color: usageColor(used) }}>
+                    {used !== undefined ? `${used}%` : `${u?.windowTotalTokens?.toLocaleString()} tok`}
+                  </strong>
+                )}
               </div>
             );
           })}
           {readyAgents.length === 0 && (
-            <span style={{ fontSize: 11, color: "#94a3b8" }}>No active agents — install a CLI or configure an API key</span>
+            <span style={{ fontSize: 11, color: "var(--text-2)" }}>No active agents — install a CLI or configure an API key</span>
           )}
         </div>
 
         <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
           <button
-            className="btn"
+            className="btn btn-ghost"
+            aria-label="Toggle light or dark theme"
             onClick={() => setTheme((t) => (t === "dark" ? "light" : "dark"))}
             title={theme === "dark" ? "Switch to Light Mode" : "Switch to Dark Mode"}
           >
@@ -897,12 +870,13 @@ export const App: React.FC = () => {
           </button>
           {(mainView === "cook" || mainView === "chat-chit") && (
             <button
-              className="btn btn-cyan"
+              className={`btn ${showRightPanel ? "btn-active" : "btn-ghost"}`}
+              aria-pressed={showRightPanel}
               onClick={() => setShowRightPanel((v) => !v)}
               title="Toggle right inspector panel (Usage, MCP, Git, Context)"
             >
               <Activity size={13} />
-              <span>{showRightPanel ? "Hide Inspector" : "Inspector"}</span>
+              <span>Inspector</span>
             </button>
           )}
         </div>
@@ -1044,7 +1018,7 @@ export const App: React.FC = () => {
               {mainView === "chat-chit" ? (
                 <div className="sidebar-section" style={{ borderBottom: "none" }}>
                   <div className="section-header">
-                    <span>Chat-Chit ({chatChitSessions.length})</span>
+                    <span>Conversations</span>
                     <button
                       className="btn btn-sm"
                       onClick={() => void handleNewChatChit()}
@@ -1072,7 +1046,7 @@ export const App: React.FC = () => {
                 <>
                   <div className="sidebar-section">
                     <div className="section-header">
-                      <span>Cook · Projects ({projects.length})</span>
+                      <span>Projects</span>
                       <button
                         className="btn btn-sm"
                         onClick={handleOpenProject}
@@ -1086,9 +1060,9 @@ export const App: React.FC = () => {
                   const isExpanded = expandedProjects[p.id] ?? p.id === activeProjectId;
                   const projSessions = sessionsByProject[p.id] ?? (p.id === activeProjectId ? sessions : []);
                   return (
-                    <div key={p.id} style={{ marginBottom: 6 }}>
+                    <div key={p.id}>
                       <div
-                        className={`session-item ${p.id === activeProjectId ? "active" : ""}`}
+                        className="session-item"
                         onClick={() => void handleSelectProject(p)}
                         title={p.path}
                       >
@@ -1110,7 +1084,7 @@ export const App: React.FC = () => {
                             {p.name}
                           </span>
                         </div>
-                        <div style={{ display: "flex", alignItems: "center", gap: 2, flexShrink: 0 }}>
+                        <div className="row-actions">
                           <button
                             type="button"
                             className="btn btn-sm"
@@ -1141,12 +1115,11 @@ export const App: React.FC = () => {
                       </div>
 
                       {isExpanded && (
-                        <div style={{ paddingLeft: 18, marginTop: 2 }}>
+                        <div className="session-list">
                           {projSessions.map((s) => (
                             <div
                               key={s.id}
                               className={`session-item ${s.id === activeSessionId ? "active" : ""}`}
-                              style={{ padding: "5px 8px", fontSize: 12 }}
                               onClick={() => void handleSelectProject(p, s.id)}
                             >
                               <div style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
@@ -1164,26 +1137,21 @@ export const App: React.FC = () => {
                 })}
               </div>
 
-              <div className="sidebar-section" style={{ borderBottom: "none" }}>
-                <div className="section-header">
-                  <span>Skills ({skills.length})</span>
-                  <Wrench size={11} />
-                </div>
+              <details className="sidebar-section disclosure">
+                <summary>Skills ({skills.length})</summary>
                 {skills.length === 0 ? (
-                  <div style={{ fontSize: 11, color: "var(--text-2)" }}>
+                  <div className="muted">
                     Place <code>SKILL.md</code> in <code>.hivemind/skills</code> or <code>~/.claude/skills</code>
                   </div>
                 ) : (
-                  skills.slice(0, 12).map((s) => (
-                    <div key={s.name} style={{ fontSize: 11, marginBottom: 6 }}>
-                      <div style={{ color: "var(--text-0)", fontWeight: 600 }}>{s.name}</div>
-                      <div style={{ color: "var(--text-2)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                        {s.description}
-                      </div>
+                  skills.map((s) => (
+                    <div key={s.name} className="skill-item" title={s.description}>
+                      <strong>{s.name}</strong>
+                      <div className="muted">{s.description}</div>
                     </div>
                   ))
                 )}
-              </div>
+              </details>
                 </>
               )}
             </aside>
@@ -1212,11 +1180,11 @@ export const App: React.FC = () => {
                 </div>
 
                 {mainView === "cook" && (
-                  <div className="driver-toggle" style={{ height: 26, alignItems: "center" }}>
+                  <div className="driver-toggle">
                     <button
                       type="button"
                       className={workspaceSubTab === "chat" ? "active-cli" : ""}
-                      style={{ fontSize: 11, padding: "4px 10px", display: "inline-flex", alignItems: "center", gap: 4 }}
+                     
                       onClick={() => setWorkspaceSubTab("chat")}
                       title="Shared Blackboard chat for this session"
                     >
@@ -1225,7 +1193,7 @@ export const App: React.FC = () => {
                     <button
                       type="button"
                       className={workspaceSubTab === "files" ? "active-cli" : ""}
-                      style={{ fontSize: 11, padding: "4px 10px", display: "inline-flex", alignItems: "center", gap: 4 }}
+                     
                       onClick={() => setWorkspaceSubTab("files")}
                       title="Browse project repository files and inspect code"
                     >
@@ -1234,7 +1202,7 @@ export const App: React.FC = () => {
                     <button
                       type="button"
                       className={workspaceSubTab === "roles" ? "active-mcp" : ""}
-                      style={{ fontSize: 11, padding: "4px 10px", display: "inline-flex", alignItems: "center", gap: 4 }}
+                     
                       onClick={() => setWorkspaceSubTab("roles")}
                       title="Configure Manager, Role Flags, Model, Effort, and Scopes for this project"
                     >
@@ -1277,9 +1245,9 @@ export const App: React.FC = () => {
                 <>
           <div className="thread-scroll">
             {events.length === 0 && (
-              <div style={{ textAlign: "center", marginTop: 48, color: "#94a3b8" }}>
+              <div style={{ textAlign: "center", marginTop: 48, color: "var(--text-2)" }}>
                 <img src="/logo.svg" alt="" width={44} height={44} style={{ marginBottom: 10 }} />
-                <h3 style={{ margin: "0 0 6px", color: "#f1f5f9" }}>HiveMindStudio Shared Blackboard</h3>
+                <h3 style={{ margin: "0 0 6px", color: "var(--text-0)" }}>HiveMindStudio Shared Blackboard</h3>
                 <p style={{ margin: 0, fontSize: 12 }}>
                   Tag enabled agents (<code>@agy</code>, <code>@claude</code>, <code>@codex</code>,{" "}
                   <code>@gemini</code>, <code>@qwen</code>) or run in parallel with scopes:{" "}
@@ -1289,77 +1257,14 @@ export const App: React.FC = () => {
             )}
 
             {events.map((ev) => (
-              <div
+              <EventCard
                 key={ev.seqId}
-                className={`event-card ${ev.actorId === "user" ? "user" : ""} ${
-                  ev.visibility === "private" ? "private" : ""
-                }`}
-              >
-                <div className="event-header">
-                  <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                    <strong>{ev.actorName}</strong>
-                    <span style={{ fontSize: 11, color: "#64748b" }}>#{ev.seqId}</span>
-                    <span className={`badge ${ev.visibility === "private" ? "badge-private" : "badge-shared"}`}>
-                      {ev.type === "checkpoint_summary" ? "checkpoint" : ev.visibility}
-                    </span>
-                    {ev.metadata?.worktreeBranch && (
-                      <span className="badge badge-cli">{ev.metadata.worktreeBranch}</span>
-                    )}
-                    {ev.metadata?.usage && (
-                      <span style={{ fontSize: 10, color: "#94a3b8" }}>
-                        {(ev.metadata.usage.inputTokens + ev.metadata.usage.outputTokens).toLocaleString()} tok
-                      </span>
-                    )}
-                  </div>
-                  <button
-                    className="btn btn-sm"
-                    onClick={() =>
-                      api.setEventVisibility(ev.seqId, ev.visibility === "private" ? "shared" : "private")
-                    }
-                    title={
-                      ev.visibility === "private"
-                        ? "Promote to Shared Context so all peer agents can read it"
-                        : "Make Private so peer agents do not spend tokens reading it"
-                    }
-                  >
-                    {ev.visibility === "private" ? <Share2 size={11} /> : <EyeOff size={11} />}
-                    <span>{ev.visibility === "private" ? "Share" : "Hide"}</span>
-                  </button>
-                </div>
-                {ev.metadata?.attachments && ev.metadata.attachments.length > 0 && (
-                  <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 8, alignItems: "center" }}>
-                    {ev.metadata.attachments.map((att) =>
-                      att.previewDataUrl ? (
-                        <img
-                          key={att.path}
-                          src={att.previewDataUrl}
-                          alt={att.name}
-                          title={`${att.name}\n${att.path}`}
-                          style={{
-                            width: 56,
-                            height: 56,
-                            objectFit: "cover",
-                            borderRadius: 8,
-                            border: "1px solid var(--border)",
-                            display: "block",
-                          }}
-                        />
-                      ) : (
-                        <span
-                          key={att.path}
-                          className="usage-chip"
-                          style={{ padding: "2px 7px", fontSize: 10 }}
-                          title={att.path}
-                        >
-                          {att.kind === "folder" ? <FolderOpen size={10} /> : <FileText size={10} />}
-                          <span>{att.name}</span>
-                        </span>
-                      )
-                    )}
-                  </div>
-                )}
-                <MarkdownView content={ev.content} />
-              </div>
+                event={ev}
+                agentColor={agents.find((a) => a.id === ev.actorId)?.color}
+                onToggleVisibility={() =>
+                  void api.setEventVisibility(ev.seqId, ev.visibility === "private" ? "shared" : "private")
+                }
+              />
             ))}
 
             {/* Parallel Streaming Lanes (dismissible error lanes) */}
@@ -1368,9 +1273,9 @@ export const App: React.FC = () => {
                 {Object.values(lanes).map((lane) => (
                   <div key={lane.runId} className="lane-card">
                     <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
-                      <strong style={{ color: "#38bdf8" }}>{lane.agentName} (Live)</strong>
+                      <strong>{lane.agentName}</strong>
                       <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                        <span style={{ fontSize: 11, color: lane.error ? "#f43f5e" : "#10b981" }}>
+                        <span style={{ fontSize: 11, color: lane.error ? "var(--rose)" : "var(--emerald)" }}>
                           {lane.error ? "Error" : "Streaming..."}
                         </span>
                         {lane.error && (
@@ -1421,9 +1326,9 @@ export const App: React.FC = () => {
                   style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, minWidth: 0 }}
                 >
                   <div style={{ fontSize: 12, minWidth: 0, overflowWrap: "anywhere" }}>
-                    <ShieldAlert size={13} color="#fbbf24" style={{ verticalAlign: "middle", marginRight: 6 }} />
+                    <ShieldAlert size={13} color="var(--amber)" style={{ verticalAlign: "middle", marginRight: 6 }} />
                     <strong>{req.agentName}</strong> wants to run <code>{req.toolName}</code>{" "}
-                    <span style={{ color: "#94a3b8" }}>{JSON.stringify(req.args).slice(0, 120)}</span>
+                    <span style={{ color: "var(--text-2)" }}>{JSON.stringify(req.args).slice(0, 120)}</span>
                   </div>
                   <div style={{ display: "flex", gap: 6, flexShrink: 0 }}>
                     <button
@@ -1477,111 +1382,25 @@ export const App: React.FC = () => {
                 {readyAgents.map((a) => (
                   <button
                     key={a.id}
-                    className="btn btn-sm"
+                    className="btn btn-sm btn-ghost"
                     onClick={() => setComposerText((t) => `${t}${t && !t.endsWith(" ") ? " " : ""}@${a.handle} `)}
                     title={`Insert @${a.handle} to address ${a.name} directly`}
                   >
-                    @{a.handle}
+                    <span className="agent-dot" style={{ background: a.color }} />
+                    {a.handle}
                   </button>
                 ))}
                 {readyAgents.length > 1 && (
                   <button
-                    className="btn btn-sm"
+                    className="btn btn-sm btn-ghost"
                     onClick={() => setComposerText((t) => `${t}${t && !t.endsWith(" ") ? " " : ""}@all `)}
                     title="Dispatch to all enabled agents in parallel"
                   >
-                    @all
+                    Everyone
                   </button>
                 )}
               </div>
 
-              <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-                <div className="driver-toggle" style={{ height: 24, alignItems: "center" }} title="Override agent dispatch transport for this turn">
-                  <button
-                    type="button"
-                    className={transport === "auto" ? "active-cli" : ""}
-                    style={{ fontSize: 10, padding: "4px 7px" }}
-                    onClick={() => setTransport("auto")}
-                    title="Auto: use each agent's own selected CLI/MCP/API mode"
-                  >
-                    Auto
-                  </button>
-                  <button
-                    type="button"
-                    className={transport === "cli" ? "active-cli" : ""}
-                    style={{ fontSize: 10, padding: "4px 7px" }}
-                    onClick={() => setTransport("cli")}
-                    title="CLI: force this turn to invoke agents via local CLI"
-                  >
-                    CLI
-                  </button>
-                  <button
-                    type="button"
-                    className={transport === "mcp" ? "active-mcp" : ""}
-                    style={{ fontSize: 10, padding: "4px 7px" }}
-                    onClick={() => setTransport("mcp")}
-                    title="MCP: force this turn to invoke agents via connected MCP servers"
-                  >
-                    MCP
-                  </button>
-                </div>
-                <button
-                  className={`btn btn-sm ${approvalPolicy === "ask" ? "btn-cyan" : ""}`}
-                  onClick={async () => {
-                    const next: ApprovalPolicy = approvalPolicy === "ask" ? "auto" : "ask";
-                    await api.setApprovalPolicy(next);
-                    setApprovalPolicy(next);
-                  }}
-                  title="Tool approval gate for API agents: Ask before file writes/shell/MCP, or Auto-approve"
-                >
-                  <ShieldAlert size={11} />
-                  <span>Gate: {approvalPolicy === "ask" ? "Ask" : "Auto"}</span>
-                </button>
-                <button
-                  className={`btn btn-sm ${useWorktrees ? "btn-cyan" : ""}`}
-                  onClick={() => setUseWorktrees((v) => !v)}
-                  title="Isolate parallel agents in separate Git Worktrees to avoid file conflicts"
-                >
-                  <GitBranch size={11} />
-                  <span>Worktrees: {useWorktrees ? "On" : "Off"}</span>
-                </button>
-                <button
-                  className={`btn btn-sm ${visibility === "private" ? "btn-cyan" : ""}`}
-                  onClick={() => setVisibility((v) => (v === "shared" ? "private" : "shared"))}
-                  title="Shared: visible to all agents; Private: only the target agent sees it (zero token leak)"
-                >
-                  {visibility === "private" ? <EyeOff size={11} /> : <Eye size={11} />}
-                  <span>{visibility === "private" ? "Private" : "Shared"}</span>
-                </button>
-                <button
-                  className="btn btn-sm"
-                  onClick={handleCompact}
-                  title="Compact older messages into a checkpoint summary to reduce token usage"
-                >
-                  <Minimize2 size={11} /> Compact
-                </button>
-                <button
-                  className="btn btn-sm"
-                  onClick={() => void handlePickAttachments("file")}
-                  title="Attach one or more files to this message"
-                >
-                  <Paperclip size={11} /> File
-                </button>
-                <button
-                  className="btn btn-sm"
-                  onClick={() => void handlePickAttachments("folder")}
-                  title="Attach one or more folders to this message"
-                >
-                  <FolderPlus size={11} /> Folder
-                </button>
-                <button
-                  className="btn btn-sm btn-cyan"
-                  onClick={handleSendContextToGemini}
-                  title="Copy current Shared Context brief and focus Gemini Web for free technical Q&A"
-                >
-                  <Sparkles size={11} /> Gemini Web
-                </button>
-              </div>
             </div>
 
             {isDraggingOver && (
@@ -1648,8 +1467,7 @@ export const App: React.FC = () => {
                       ) : (
                         <span
                           key={att.path}
-                          className="usage-chip"
-                          style={{ padding: "3px 8px", fontSize: 11 }}
+                          className="file-chip"
                           title={att.path}
                         >
                           {att.kind === "folder" ? (
@@ -1763,30 +1581,122 @@ export const App: React.FC = () => {
                       }
                     }
                   }}
-                  placeholder="Ask an available agent, or run parallel scopes: @claude [src/api/**] task A @codex [src/ui/**] task B"
+                  placeholder="Message your agents, or split work: @claude [src/api/**] task A @codex [src/ui/**] task B"
                 />
-              </div>
-              <button
-                className="btn btn-primary"
-                style={{ height: 42, padding: "0 16px" }}
-                onClick={handleSend}
-                title="Send message (Enter to send, Shift+Enter for newline)"
-              >
-                <Send size={14} /> Send
-              </button>
-              {(Object.values(lanes).some((l) => !l.error) ||
-                Object.values(agentStates).some((s) => s.status === "working")) && (
-                <button
-                  className="btn"
-                  style={{ height: 42, borderColor: "#f43f5e", color: "#fb7185" }}
-                  onClick={() => void handleStopRuns()}
-                  title="Stop all currently running agents"
-                >
-                  <Square size={13} /> Stop
-                </button>
-              )}
+
+                <div className="composer-tools">
+                  <button
+                    className="btn btn-sm btn-ghost"
+                    onClick={() => void handlePickAttachments("file")}
+                    title="Attach files"
+                    aria-label="Attach files"
+                  >
+                    <Paperclip size={14} />
+                  </button>
+                  <button
+                    className="btn btn-sm btn-ghost"
+                    onClick={() => void handlePickAttachments("folder")}
+                    title="Attach folders"
+                    aria-label="Attach folders"
+                  >
+                    <FolderPlus size={14} />
+                  </button>
+                  <button
+                    className={`btn btn-sm ${visibility === "private" ? "btn-active" : "btn-ghost"}`}
+                    aria-pressed={visibility === "private"}
+                    onClick={() => setVisibility((v) => (v === "shared" ? "private" : "shared"))}
+                    title="Shared: visible to all agents. Private: only the target agent sees it"
+                  >
+                    {visibility === "private" ? <EyeOff size={13} /> : <Eye size={13} />}
+                    {visibility === "private" ? "Private" : "Shared"}
+                  </button>
+                  <button
+                    className={`btn btn-sm ${useWorktrees ? "btn-active" : "btn-ghost"}`}
+                    aria-pressed={useWorktrees}
+                    onClick={() => setUseWorktrees((v) => !v)}
+                    title="Isolate parallel agents in separate Git worktrees to avoid file conflicts"
+                  >
+                    <GitBranch size={13} /> Worktrees {useWorktrees ? "on" : "off"}
+                  </button>
+                  <button
+                    className={`btn btn-sm ${approvalPolicy === "auto" ? "btn-warn" : "btn-ghost"}`}
+                    onClick={async () => {
+                      const next: ApprovalPolicy = approvalPolicy === "ask" ? "auto" : "ask";
+                      await api.setApprovalPolicy(next);
+                      setApprovalPolicy(next);
+                    }}
+                    title="API agents only: ask before file writes, shell commands and MCP tools, or approve them automatically"
+                  >
+                    <ShieldAlert size={13} /> {approvalPolicy === "ask" ? "Ask first" : "Auto-approve"}
+                  </button>
+                  <PopoverMenu
+                    title="Transport, compact context and Gemini Web"
+                    label={
+                      <>
+                        <SlidersHorizontal size={13} />
+                        {transport === "auto" ? "More" : `Via ${transport.toUpperCase()}`}
+                      </>
+                    }
+                  >
+                    <div className="popover-label">Run agents via</div>
+                    <div className="driver-toggle">
+                      {(["auto", "cli", "mcp"] as const).map((t) => (
+                        <button
+                          key={t}
+                          type="button"
+                          className={transport === t ? "active-cli" : ""}
+                          aria-pressed={transport === t}
+                          onClick={() => setTransport(t)}
+                          title={
+                            t === "auto"
+                              ? "Use each agent's own selected CLI/MCP/API mode"
+                              : `Force this turn through ${t.toUpperCase()}`
+                          }
+                        >
+                          {t === "auto" ? "Auto" : t.toUpperCase()}
+                        </button>
+                      ))}
+                    </div>
+                    <button
+                      className="btn btn-ghost"
+                      onClick={handleCompact}
+                      title="Summarize older messages into a checkpoint to reduce token usage"
+                    >
+                      <Minimize2 size={13} /> Compact context
+                    </button>
+                    <button
+                      className="btn btn-ghost"
+                      onClick={handleSendContextToGemini}
+                      title="Copy the current Shared Context brief and open Gemini Web"
+                    >
+                      <Sparkles size={13} /> Send context to Gemini Web
+                    </button>
+                  </PopoverMenu>
+
+                  <div className="composer-submit">
+                    {(Object.values(lanes).some((l) => !l.error) ||
+                      Object.values(agentStates).some((s) => s.status === "working")) && (
+                      <button
+                        className="btn btn-danger"
+                        onClick={() => void handleStopRuns()}
+                        title="Stop all currently running agents"
+                      >
+                        <Square size={12} /> Stop
+                      </button>
+                    )}
+                    <button
+                      className="btn btn-primary"
+                      onClick={handleSend}
+                      disabled={!composerText.trim() && attachments.length === 0}
+                      title="Send message (Enter to send, Shift+Enter for newline)"
+                    >
+                      <Send size={13} /> Send
+                    </button>
+                  </div>
                 </div>
               </div>
+            </div>
+          </div>
                 </>
               )}
             </main>
@@ -1809,7 +1719,7 @@ export const App: React.FC = () => {
                     onClick={() => setRightTab("mcp")}
                     title="Shared MCP Host — connect MCP servers once for all agents"
                   >
-                    <Plug size={12} /> MCP ({mcpServers.filter((s) => s.connected).length})
+                    <Plug size={12} /> MCP{mcpServers.some((s) => s.connected) && ` (${mcpServers.filter((s) => s.connected).length})`}
                   </button>
                   <button
                     className={`panel-tab ${rightTab === "git" ? "active" : ""}`}
@@ -1819,7 +1729,7 @@ export const App: React.FC = () => {
                     }}
                     title="Parallel Git Worktrees, Diff viewer, and 1-click Merge"
                   >
-                    <GitBranch size={12} /> Git ({worktrees.length})
+                    <GitBranch size={12} /> Git{worktrees.length > 0 && ` (${worktrees.length})`}
                   </button>
                 </>
               )}
@@ -1831,105 +1741,27 @@ export const App: React.FC = () => {
                 }}
                 title="Context Inspector — preview the exact compiled prompt for each agent"
               >
-                <Code2 size={12} /> Ctx
+                <Code2 size={12} /> Context
               </button>
             </div>
 
             <div className="panel-body">
               {rightTab === "usage" && (
-                <>
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                    <span style={{ fontSize: 11, color: "#94a3b8" }}>
-                      Combines Studio runs + local CLI logs (~/.claude, ~/.codex).
-                    </span>
-                    <button
-                      className="btn btn-sm"
-                      onClick={async () => {
-                        const { summaries } = await api.getUsage(activeSessionId, true);
-                        setUsageSummaries(summaries);
-                        notify("Refreshed live quota & usage.");
-                      }}
-                      title="Fetch fresh live quota from provider CLIs and local logs"
-                    >
-                      <RefreshCw size={11} /> Refresh
-                    </button>
-                  </div>
-                  {usageSummaries.map((u) => {
-                    const windows = u.quota?.windows ?? [];
-                    const barColor = (pct: number) => (pct < 70 ? "#10b981" : pct < 90 ? "#f59e0b" : "#f43f5e");
-                    return (
-                      <div key={u.agentId} className="agent-card" style={{ opacity: u.available ? 1 : 0.55 }}>
-                        <div className="agent-card-top">
-                          <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                            <strong>{u.agentName}</strong>
-                            {u.planLabel && <span className="badge badge-private">{u.planLabel}</span>}
-                          </div>
-                          <span className={`badge ${u.available ? "badge-shared" : "badge-cli"}`}>
-                            {!u.available
-                              ? "Unavailable"
-                              : u.usedPercent !== undefined
-                              ? `${u.usedPercent}% used`
-                              : u.source}
-                          </span>
-                        </div>
-
-                        {u.available &&
-                          windows.map((w, idx) => (
-                            <div key={w.label || `${w.kind}-${idx}`} style={{ marginTop: idx === 0 ? 8 : 6 }}>
-                              <div style={{ display: "flex", justifyContent: "space-between", fontSize: 11, gap: 6 }}>
-                                <span>
-                                  {w.label || (w.kind === "weekly" ? "Weekly (7d)" : w.kind === "five_hour" ? "5h window" : "Window")}
-                                </span>
-                                <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                                  {w.usedPercent !== undefined && <strong>{w.usedPercent}%</strong>}
-                                  {w.resetsAt && (
-                                    <span style={{ color: "var(--text-2)", fontSize: 10 }}>
-                                      {formatResetCountdown(w.resetsAt, nowMs)}
-                                    </span>
-                                  )}
-                                </div>
-                              </div>
-                              {w.usedPercent !== undefined && (
-                                <div className="progress-track">
-                                  <div
-                                    className="progress-fill"
-                                    style={{
-                                      width: `${Math.min(100, w.usedPercent)}%`,
-                                      background: barColor(w.usedPercent),
-                                    }}
-                                  />
-                                </div>
-                              )}
-                            </div>
-                          ))}
-
-                        <div style={{ fontSize: 11, color: "var(--text-1)", marginTop: 7, lineHeight: 1.55 }}>
-                          <div>
-                            {u.windowHours}h: <strong>{u.windowTotalTokens.toLocaleString()}</strong> tok | Weekly:{" "}
-                            <strong>{u.weeklyTokens.toLocaleString()}</strong> tok
-                          </div>
-                          <div>
-                            Cache: <strong>{u.windowCacheReadTokens.toLocaleString()}</strong> | Reqs:{" "}
-                            <strong>{u.windowRequests}</strong> | Cost:{" "}
-                            <strong>{u.windowCostUsd !== null ? `$${u.windowCostUsd.toFixed(4)}` : "No pricing"}</strong>
-                          </div>
-                          {u.rateLimitResetAt && (
-                            <div style={{ color: "#38bdf8", fontSize: 10 }}>
-                              API Rate-Limit: {u.rateLimitRemainingTokens?.toLocaleString() ?? "?"} tok ·{" "}
-                              {formatResetCountdown(u.rateLimitResetAt, nowMs)}
-                            </div>
-                          )}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </>
+                <UsagePanel
+                  summaries={usageSummaries}
+                  nowMs={nowMs}
+                  onRefresh={async () => {
+                    const { summaries } = await api.getUsage(activeSessionId, true);
+                    setUsageSummaries(summaries);
+                    notify("Refreshed live quota & usage.");
+                  }}
+                />
               )}
 
               {rightTab === "mcp" && (
                 <>
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                    <span style={{ fontSize: 11, color: "#94a3b8" }}>
+                    <span style={{ fontSize: 11, color: "var(--text-2)" }}>
                       Shared MCP Host (loaded once for all API agents)
                     </span>
                     <button
@@ -1950,19 +1782,19 @@ export const App: React.FC = () => {
                       placeholder="Name (e.g. filesystem)"
                       value={mcpName}
                       onChange={(e) => setMcpName(e.target.value)}
-                      style={{ background: "#090d16", color: "#f1f5f9", border: "1px solid #25324d", borderRadius: 5, padding: 5, fontSize: 11 }}
+                      className="input"
                     />
                     <input
                       placeholder="Command (e.g. npx)"
                       value={mcpCommand}
                       onChange={(e) => setMcpCommand(e.target.value)}
-                      style={{ background: "#090d16", color: "#f1f5f9", border: "1px solid #25324d", borderRadius: 5, padding: 5, fontSize: 11 }}
+                      className="input"
                     />
                     <input
                       placeholder="Args (e.g. -y @modelcontextprotocol/server-filesystem .)"
                       value={mcpArgs}
                       onChange={(e) => setMcpArgs(e.target.value)}
-                      style={{ background: "#090d16", color: "#f1f5f9", border: "1px solid #25324d", borderRadius: 5, padding: 5, fontSize: 11 }}
+                      className="input"
                     />
                     <button type="submit" className="btn btn-sm btn-primary">
                       Connect MCP Server
@@ -1970,7 +1802,7 @@ export const App: React.FC = () => {
                   </form>
 
                   {mcpServers.length === 0 ? (
-                    <div style={{ fontSize: 11, color: "#64748b" }}>
+                    <div style={{ fontSize: 11, color: "var(--text-2)" }}>
                       No MCP servers configured. Add one above or place <code>.hivemind/mcp.json</code> in your
                       workspace.
                     </div>
@@ -1994,16 +1826,16 @@ export const App: React.FC = () => {
                             </button>
                           </div>
                         </div>
-                        <div style={{ fontSize: 10, color: "#94a3b8", marginTop: 4, overflowWrap: "anywhere" }}>
+                        <div style={{ fontSize: 10, color: "var(--text-2)", marginTop: 4, overflowWrap: "anywhere" }}>
                           {s.command}
                         </div>
                         {s.error && (
-                          <div style={{ fontSize: 10, color: "#f43f5e", marginTop: 4, overflowWrap: "anywhere" }}>
+                          <div style={{ fontSize: 10, color: "var(--rose)", marginTop: 4, overflowWrap: "anywhere" }}>
                             {s.error}
                           </div>
                         )}
                         {s.tools.length > 0 && (
-                          <div style={{ fontSize: 10, color: "#cbd5e1", marginTop: 5 }}>
+                          <div style={{ fontSize: 10, color: "var(--text-1)", marginTop: 5 }}>
                             Tools: {s.tools.map((t) => t.name).join(", ")}
                           </div>
                         )}
@@ -2016,7 +1848,7 @@ export const App: React.FC = () => {
               {rightTab === "git" && (
                 <>
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                    <span style={{ fontSize: 11, color: "#94a3b8" }}>
+                    <span style={{ fontSize: 11, color: "var(--text-2)" }}>
                       Git Worktrees & Locks ({locks.length} active locks)
                     </span>
                     <div style={{ display: "flex", gap: 4 }}>
@@ -2039,7 +1871,7 @@ export const App: React.FC = () => {
                   </div>
 
                   {worktrees.length === 0 ? (
-                    <div style={{ fontSize: 11, color: "#64748b" }}>
+                    <div style={{ fontSize: 11, color: "var(--text-2)" }}>
                       Select a Git repository as workspace to use isolated parallel Git Worktrees & Diff Merge.
                     </div>
                   ) : (
@@ -2051,7 +1883,7 @@ export const App: React.FC = () => {
                             {wt.isMain ? "main" : `${wt.changedFiles} changed`}
                           </span>
                         </div>
-                        <div style={{ fontSize: 10, color: "#94a3b8", marginTop: 3, wordBreak: "break-all" }}>
+                        <div style={{ fontSize: 10, color: "var(--text-2)", marginTop: 3, wordBreak: "break-all" }}>
                           {wt.path}
                         </div>
                         <div style={{ display: "flex", gap: 5, marginTop: 6 }}>
@@ -2114,14 +1946,7 @@ export const App: React.FC = () => {
                     <select
                       value={inspectAgentId}
                       onChange={(e) => void handleInspectContext(e.target.value)}
-                      style={{
-                        flex: 1,
-                        background: "#090d16",
-                        color: "#f1f5f9",
-                        border: "1px solid #25324d",
-                        borderRadius: 6,
-                        padding: 6,
-                      }}
+                      className="input"
                     >
                       {agents.map((a) => (
                         <option key={a.id} value={a.id}>

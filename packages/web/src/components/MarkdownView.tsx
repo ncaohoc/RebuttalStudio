@@ -10,19 +10,24 @@ interface Props {
  */
 export const MarkdownView: React.FC<Props> = ({ content }) => {
   const blocks: Array<{ type: "code" | "text"; lang?: string; body: string }> = [];
+  // Blank lines next to a code block would add to the block's own margin
+  const pushText = (raw: string) => {
+    const body = raw.replace(/^\s*\n|\s+$/g, "");
+    if (body) blocks.push({ type: "text", body });
+  };
   const regex = /```([a-zA-Z0-9_-]*)\r?\n([\s\S]*?)```/g;
   let lastIndex = 0;
   let match: RegExpExecArray | null;
 
   while ((match = regex.exec(content)) !== null) {
     if (match.index > lastIndex) {
-      blocks.push({ type: "text", body: content.slice(lastIndex, match.index) });
+      pushText(content.slice(lastIndex, match.index));
     }
     blocks.push({ type: "code", lang: match[1] || "text", body: match[2].replace(/\n$/, "") });
     lastIndex = regex.lastIndex;
   }
   if (lastIndex < content.length) {
-    blocks.push({ type: "text", body: content.slice(lastIndex) });
+    pushText(content.slice(lastIndex));
   }
 
   const renderInline = (text: string) => {
