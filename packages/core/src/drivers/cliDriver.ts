@@ -1,4 +1,6 @@
 import { execFile, spawn } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
 import type { QuotaWindow, UsageSample } from "@hivemind/shared";
 import { resolveCliExecutable } from "./agentDoctor.js";
 import type { CliRunContext, DriverResult } from "./types.js";
@@ -89,9 +91,14 @@ export async function runCliAgent(ctx: CliRunContext): Promise<DriverResult> {
   const command = resolved ?? rawCommand;
   const isCmd = process.platform === "win32" && /\.(cmd|bat)$/i.test(command);
 
+  const safeCwd =
+    ctx.workspacePath && fs.existsSync(ctx.workspacePath)
+      ? ctx.workspacePath
+      : os.homedir();
+
   return new Promise<DriverResult>((resolve, reject) => {
     const child = spawn(command, args, {
-      cwd: ctx.workspacePath,
+      cwd: safeCwd,
       shell: isCmd,
       env: { ...process.env },
     });

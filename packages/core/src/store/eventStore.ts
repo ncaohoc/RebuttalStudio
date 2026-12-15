@@ -1,5 +1,6 @@
 import { DatabaseSync } from "node:sqlite";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import crypto from "node:crypto";
 import type {
@@ -153,7 +154,13 @@ export class EventStore {
 
   // --- Projects ---
   createOrGetProject(workspacePath: string, customName?: string): ProjectInfo {
-    const normalized = path.resolve(workspacePath || ".");
+    const isChatChit = customName === "__chat_chit__";
+    const normalized = isChatChit
+      ? path.join(os.homedir(), ".hivemind-studio", "chat-chit")
+      : path.resolve(workspacePath || ".");
+    if (isChatChit) {
+      fs.mkdirSync(normalized, { recursive: true });
+    }
     const existing = this.db
       .prepare(`SELECT id, name, path, manager_agent_id, created_at, updated_at FROM projects WHERE path = ?`)
       .get(normalized) as
