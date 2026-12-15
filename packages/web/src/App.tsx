@@ -1390,16 +1390,17 @@ export const App: React.FC = () => {
                     <button
                       className="btn btn-sm"
                       onClick={async () => {
-                        const { summaries } = await api.getUsage(activeSessionId);
+                        const { summaries } = await api.getUsage(activeSessionId, true);
                         setUsageSummaries(summaries);
+                        notify("Refreshed live quota & usage.");
                       }}
+                      title="Fetch fresh live quota from provider CLIs and local logs"
                     >
                       <RefreshCw size={11} /> Refresh
                     </button>
                   </div>
                   {usageSummaries.map((u) => {
-                    const fiveHrWin = u.quota?.windows.find((w) => w.kind === "five_hour");
-                    const weeklyWin = u.quota?.windows.find((w) => w.kind === "weekly");
+                    const windows = u.quota?.windows ?? [];
                     const barColor = (pct: number) => (pct < 70 ? "#10b981" : pct < 90 ? "#f59e0b" : "#f43f5e");
                     return (
                       <div key={u.agentId} className="agent-card" style={{ opacity: u.available ? 1 : 0.55 }}>
@@ -1417,51 +1418,35 @@ export const App: React.FC = () => {
                           </span>
                         </div>
 
-                        {u.available && fiveHrWin && (
-                          <div style={{ marginTop: 8 }}>
-                            <div style={{ display: "flex", justifyContent: "space-between", fontSize: 11, gap: 6 }}>
-                              <span>5h window</span>
-                              {fiveHrWin.usedPercent !== undefined && <strong>{fiveHrWin.usedPercent}%</strong>}
-                              <span style={{ color: "var(--text-2)", fontSize: 10 }}>
-                                {formatResetCountdown(fiveHrWin.resetsAt, nowMs)}
-                              </span>
-                            </div>
-                            {fiveHrWin.usedPercent !== undefined && (
-                              <div className="progress-track">
-                                <div
-                                  className="progress-fill"
-                                  style={{
-                                    width: `${Math.min(100, fiveHrWin.usedPercent)}%`,
-                                    background: barColor(fiveHrWin.usedPercent),
-                                  }}
-                                />
+                        {u.available &&
+                          windows.map((w, idx) => (
+                            <div key={w.label || `${w.kind}-${idx}`} style={{ marginTop: idx === 0 ? 8 : 6 }}>
+                              <div style={{ display: "flex", justifyContent: "space-between", fontSize: 11, gap: 6 }}>
+                                <span>
+                                  {w.label || (w.kind === "weekly" ? "Weekly (7d)" : w.kind === "five_hour" ? "5h window" : "Window")}
+                                </span>
+                                <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                                  {w.usedPercent !== undefined && <strong>{w.usedPercent}%</strong>}
+                                  {w.resetsAt && (
+                                    <span style={{ color: "var(--text-2)", fontSize: 10 }}>
+                                      {formatResetCountdown(w.resetsAt, nowMs)}
+                                    </span>
+                                  )}
+                                </div>
                               </div>
-                            )}
-                          </div>
-                        )}
-
-                        {u.available && weeklyWin && (
-                          <div style={{ marginTop: 6 }}>
-                            <div style={{ display: "flex", justifyContent: "space-between", fontSize: 11, gap: 6 }}>
-                              <span>Weekly (7d)</span>
-                              {weeklyWin.usedPercent !== undefined && <strong>{weeklyWin.usedPercent}%</strong>}
-                              <span style={{ color: "var(--text-2)", fontSize: 10 }}>
-                                {formatResetCountdown(weeklyWin.resetsAt, nowMs)}
-                              </span>
+                              {w.usedPercent !== undefined && (
+                                <div className="progress-track">
+                                  <div
+                                    className="progress-fill"
+                                    style={{
+                                      width: `${Math.min(100, w.usedPercent)}%`,
+                                      background: barColor(w.usedPercent),
+                                    }}
+                                  />
+                                </div>
+                              )}
                             </div>
-                            {weeklyWin.usedPercent !== undefined && (
-                              <div className="progress-track">
-                                <div
-                                  className="progress-fill"
-                                  style={{
-                                    width: `${Math.min(100, weeklyWin.usedPercent)}%`,
-                                    background: barColor(weeklyWin.usedPercent),
-                                  }}
-                                />
-                              </div>
-                            )}
-                          </div>
-                        )}
+                          ))}
 
                         <div style={{ fontSize: 11, color: "var(--text-1)", marginTop: 7, lineHeight: 1.55 }}>
                           <div>

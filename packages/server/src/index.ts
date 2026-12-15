@@ -228,9 +228,12 @@ export async function startHiveServer(options: StartServerOptions = {}) {
   });
 
   // --- Usage, Skills, Locks ---
-  app.get<{ Querystring: { sessionId?: string } }>("/api/usage", async (req) => ({
-    summaries: orchestrator.getUsageSummaries(req.query.sessionId),
-  }));
+  app.get<{ Querystring: { sessionId?: string; refresh?: string } }>("/api/usage", async (req) => {
+    await orchestrator.refreshLiveQuotas(req.query.refresh === "1");
+    return {
+      summaries: orchestrator.getUsageSummaries(req.query.sessionId),
+    };
+  });
 
   app.get<{ Querystring: { sessionId?: string } }>("/api/skills", async (req) => ({
     skills: orchestrator.listSkills(req.query.sessionId),

@@ -67,7 +67,13 @@ function buildCliInvocation(ctx: CliRunContext): { command: string; args: string
   }
 
   if (preset === "agy") {
-    const args = [...(ctx.agent.cliArgs ?? [])];
+    const args = ["-p"];
+    if (safeModel) args.push("--model", safeModel);
+    if (ctx.agent.effort && /^(low|medium|high)$/.test(ctx.agent.effort)) {
+      args.push("--effort", ctx.agent.effort);
+    }
+    if (ctx.cliSessionId) args.push("--resume", ctx.cliSessionId);
+    if (ctx.agent.cliArgs?.length) args.push(...ctx.agent.cliArgs);
     return { command: ctx.agent.cliCommand || "agy", args, useStdin: true };
   }
 

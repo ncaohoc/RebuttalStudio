@@ -4,6 +4,7 @@ export * from "./workspace/lockManager.js";
 export * from "./workspace/worktreeManager.js";
 export * from "./usage/usageTracker.js";
 export * from "./usage/localCliUsageScanner.js";
+export * from "./usage/agyQuotaFetcher.js";
 export * from "./capabilities/skillsLoader.js";
 export * from "./capabilities/tools.js";
 export * from "./capabilities/mcpHost.js";

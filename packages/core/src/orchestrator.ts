@@ -42,6 +42,7 @@ import { runApiAgent } from "./drivers/apiDriver.js";
 import { runCliAgent } from "./drivers/cliDriver.js";
 import { runMcpAgent } from "./drivers/mcpDriver.js";
 import { EventStore } from "./store/eventStore.js";
+import { fetchAgyQuota } from "./usage/agyQuotaFetcher.js";
 import { UsageTracker } from "./usage/usageTracker.js";
 import { LockManager } from "./workspace/lockManager.js";
 import {
@@ -170,6 +171,22 @@ export class HiveOrchestrator extends EventEmitter {
   async init(): Promise<void> {
     await this.mcpHost.syncAndConnect();
     await this.refreshAvailability(true);
+    await this.refreshLiveQuotas(false);
+  }
+
+  async refreshLiveQuotas(forceRefresh = false): Promise<void> {
+    const agents = this.store.listAgents();
+    await Promise.all(
+      agents.map(async (agent) => {
+        if (!(this.availabilityMap.get(agent.id)?.available ?? false)) return;
+        if (agent.driver === "cli" && agent.cliPreset === "agy") {
+          const windows = await fetchAgyQuota(agent, forceRefresh);
+          if (windows && windows.length > 0) {
+            this.usageTracker.saveProviderQuota(agent.id, windows);
+          }
+        }
+      })
+    );
   }
 
   private broadcast(msg: ServerWsMessage): void {
@@ -858,6 +875,9 @@ export class HiveOrchestrator extends EventEmitter {
 
       if (result.quotaWindows?.length) {
         this.usageTracker.saveProviderQuota(agent.id, result.quotaWindows);
+      } else if (agent.driver === "cli" && agent.cliPreset === "agy") {
+        const agyWins = await fetchAgyQuota(agent, true);
+        if (agyWins?.length) this.usageTracker.saveProviderQuota(agent.id, agyWins);
       }
       if (result.usage) {
         this.usageTracker.record(session.id, agent, result.usage);

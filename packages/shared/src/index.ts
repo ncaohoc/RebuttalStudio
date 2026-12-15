@@ -121,6 +121,7 @@ export interface UsageSample {
 
 export interface QuotaWindow {
   kind: "five_hour" | "weekly" | "other";
+  label?: string; // e.g. "Gemini Models · 5h", "Claude & GPT · Weekly"
   windowMinutes?: number;
   usedPercent?: number; // 0-100+
   resetsAt?: string; // ISO UTC

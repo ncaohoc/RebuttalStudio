@@ -62,8 +62,9 @@ export class UsageTracker {
   saveProviderQuota(agentId: string, windows: QuotaWindow[], planLabel?: string): void {
     const existing = this.store.getQuotaSnapshot(agentId);
     const merged = new Map<string, QuotaWindow>();
-    for (const w of existing?.windows ?? []) merged.set(w.kind, w);
-    for (const w of windows) merged.set(w.kind, w);
+    const keyOf = (w: QuotaWindow) => w.label || w.kind;
+    for (const w of existing?.windows ?? []) merged.set(keyOf(w), w);
+    for (const w of windows) merged.set(keyOf(w), w);
     this.store.saveQuotaSnapshot({
       agentId,
       planLabel: planLabel ?? existing?.planLabel,

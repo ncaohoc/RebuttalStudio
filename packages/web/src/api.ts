@@ -151,10 +151,13 @@ export const api = {
     jsonFetch<{ ok: boolean }>(`/api/agents/${encodeURIComponent(agentId)}`, {
       method: "DELETE",
     }),
-  getUsage: (sessionId?: string) =>
-    jsonFetch<{ summaries: AgentUsageSummary[] }>(
-      `/api/usage${sessionId ? `?sessionId=${encodeURIComponent(sessionId)}` : ""}`
-    ),
+  getUsage: (sessionId?: string, forceRefresh = false) => {
+    const qs = new URLSearchParams();
+    if (sessionId) qs.set("sessionId", sessionId);
+    if (forceRefresh) qs.set("refresh", "1");
+    const q = qs.toString();
+    return jsonFetch<{ summaries: AgentUsageSummary[] }>(`/api/usage${q ? `?${q}` : ""}`);
+  },
   listSkills: (sessionId?: string) =>
     jsonFetch<{ skills: SkillSummary[] }>(
       `/api/skills${sessionId ? `?sessionId=${encodeURIComponent(sessionId)}` : ""}`
