@@ -8,9 +8,11 @@ import {
   Code2,
   Eye,
   EyeOff,
+  Flame,
   FolderOpen,
   GitBranch,
   Globe,
+  MessageCircle,
   MessageSquare,
   Minimize2,
   Moon,
@@ -81,7 +83,9 @@ interface StreamLane {
   error?: string;
 }
 
-type RightTab = "gemini" | "usage" | "mcp" | "git" | "context";
+type MainView = "cook" | "chat-chit" | "gemini" | "roster";
+type RightTab = "usage" | "mcp" | "git" | "context";
+const CHAT_CHIT_PROJECT_NAME = "__chat_chit__";
 
 export const App: React.FC = () => {
   const [projects, setProjects] = useState<ProjectInfo[]>([]);
@@ -92,7 +96,9 @@ export const App: React.FC = () => {
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [sessions, setSessions] = useState<SessionInfo[]>([]);
   const [activeSessionId, setActiveSessionId] = useState<string>("");
-  const [mainView, setMainView] = useState<"workspace" | "roster">("workspace");
+  const [chatChitProjectId, setChatChitProjectId] = useState<string>("");
+  const [chatChitSessions, setChatChitSessions] = useState<SessionInfo[]>([]);
+  const [mainView, setMainView] = useState<MainView>("cook");
   const [workspaceSubTab, setWorkspaceSubTab] = useState<"chat" | "roles">("chat");
   const [events, setEvents] = useState<CanonicalEvent[]>([]);
   const [agents, setAgents] = useState<AgentConfig[]>([]);
@@ -113,7 +119,7 @@ export const App: React.FC = () => {
   const [visibility, setVisibility] = useState<EventVisibility>("shared");
   const [useWorktrees, setUseWorktrees] = useState(false);
   const [transport, setTransport] = useState<DispatchTransport>("auto");
-  const [rightTab, setRightTab] = useState<RightTab>("gemini");
+  const [rightTab, setRightTab] = useState<RightTab>("usage");
   const [showRightPanel, setShowRightPanel] = useState(true);
   const [editingAgent, setEditingAgent] = useState<AgentConfig | "new" | null>(null);
   const [rescanning, setRescanning] = useState(false);
@@ -174,8 +180,11 @@ export const App: React.FC = () => {
   );
 
   const activeSession = useMemo(
-    () => sessions.find((s) => s.id === activeSessionId) ?? null,
-    [sessions, activeSessionId]
+    () =>
+      sessions.find((s) => s.id === activeSessionId) ??
+      chatChitSessions.find((s) => s.id === activeSessionId) ??
+      null,
+    [sessions, chatChitSessions, activeSessionId]
   );
 
   const readyAgents = useMemo(
@@ -205,19 +214,27 @@ export const App: React.FC = () => {
         api.getApprovals(),
       ]);
 
-      let projList = pList;
-      if (projList.length === 0) {
-        const createdProj = await api.openProject(".", "Default Workspace");
-        projList = [createdProj.project];
+      // Separate dedicated Chat-Chit bucket from Cook coding projects
+      let chatProj = pList.find((p) => p.name === CHAT_CHIT_PROJECT_NAME) ?? null;
+      if (!chatProj) {
+        const createdChat = await api.openProject(".hivemind-chat-chit", CHAT_CHIT_PROJECT_NAME);
+        chatProj = createdChat.project;
       }
-      setProjects(projList);
-      const firstProj = projList[0];
+      setChatChitProjectId(chatProj.id);
+
+      let cookProjects = pList.filter((p) => p.name !== CHAT_CHIT_PROJECT_NAME);
+      if (cookProjects.length === 0) {
+        const createdProj = await api.openProject(".", "Default Project");
+        cookProjects = [createdProj.project];
+      }
+      setProjects(cookProjects);
+      const firstProj = cookProjects[0];
       setActiveProjectId(firstProj.id);
       setExpandedProjects({ [firstProj.id]: true });
 
       const allSessionsMap: Record<string, SessionInfo[]> = {};
       await Promise.all(
-        projList.map(async (p) => {
+        cookProjects.map(async (p) => {
           const { sessions: list } = await api.listSessions(p.id);
           allSessionsMap[p.id] = list;
         })
@@ -232,6 +249,14 @@ export const App: React.FC = () => {
       setSessionsByProject(allSessionsMap);
       setSessions(firstSessions);
       setActiveSessionId(firstSessions[0].id);
+
+      const { sessions: ccList } = await api.listSessions(chatProj.id);
+      if (ccList.length === 0) {
+        const createdCc = await api.createSession("Chat 1", chatProj.path, chatProj.id);
+        setChatChitSessions([createdCc.session]);
+      } else {
+        setChatChitSessions(ccList);
+      }
 
       setAgents(aList);
       if (aList[0]) setInspectAgentId(aList[0].id);
@@ -363,17 +388,11 @@ export const App: React.FC = () => {
     threadEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [events.length, Object.keys(lanes).length]);
 
-  // Sync Electron embedded Gemini WebView bounds
+  // Sync Electron embedded Gemini WebView bounds (mounts full-size inside the dedicated Gemini Web view!)
   useEffect(() => {
     if (!isDesktop || !window.hivemindDesktop) return;
     const updateBounds = () => {
-      if (
-        mainView !== "workspace" ||
-        !showRightPanel ||
-        rightTab !== "gemini" ||
-        editingAgent !== null ||
-        !geminiHostRef.current
-      ) {
+      if (mainView !== "gemini" || editingAgent !== null || !geminiHostRef.current) {
         window.hivemindDesktop?.setGeminiBounds(null);
         return;
       }
@@ -394,7 +413,7 @@ export const App: React.FC = () => {
       window.removeEventListener("resize", updateBounds);
       window.hivemindDesktop?.setGeminiBounds(null);
     };
-  }, [isDesktop, mainView, showRightPanel, rightTab, editingAgent]);
+  }, [isDesktop, mainView, editingAgent]);
 
   const handleSend = async () => {
     if (!composerText.trim() || !activeSessionId) return;
@@ -516,7 +535,7 @@ export const App: React.FC = () => {
     setSessionsByProject((prev) => ({ ...prev, [project.id]: list }));
     setSessions(list);
     setActiveSessionId(targetSessionId ?? list[0].id);
-    setMainView("workspace");
+    setMainView("cook");
   };
 
   const handleNewSessionInProject = async (project: ProjectInfo) => {
@@ -529,10 +548,35 @@ export const App: React.FC = () => {
     setSessions(updatedList);
     setActiveSessionId(session.id);
     setEvents([]);
-    setMainView("workspace");
+    setMainView("cook");
     setWorkspaceSubTab("chat");
     const { projects: pList } = await api.listProjects();
-    setProjects(pList);
+    setProjects(pList.filter((p) => p.name !== CHAT_CHIT_PROJECT_NAME));
+  };
+
+  const handleSwitchToChatChit = async () => {
+    setMainView("chat-chit");
+    if (chatChitSessions.length > 0) {
+      if (!chatChitSessions.some((s) => s.id === activeSessionId)) {
+        setActiveSessionId(chatChitSessions[0].id);
+      }
+    } else if (chatChitProjectId) {
+      const { session } = await api.createSession("Chat 1", ".", chatChitProjectId);
+      setChatChitSessions([session]);
+      setActiveSessionId(session.id);
+    }
+  };
+
+  const handleNewChatChit = async () => {
+    if (!chatChitProjectId) return;
+    const { session } = await api.createSession(
+      `Chat ${chatChitSessions.length + 1}`,
+      ".",
+      chatChitProjectId
+    );
+    setChatChitSessions((prev) => [session, ...prev]);
+    setActiveSessionId(session.id);
+    setEvents([]);
   };
 
   const handleOpenProject = async () => {
@@ -545,7 +589,7 @@ export const App: React.FC = () => {
     if (!picked?.trim()) return;
     const { project } = await api.openProject(picked.trim());
     const { projects: pList } = await api.listProjects();
-    setProjects(pList);
+    setProjects(pList.filter((p) => p.name !== CHAT_CHIT_PROJECT_NAME));
     await handleSelectProject(project);
     notify(`Opened project: ${project.name}`);
   };
@@ -561,9 +605,10 @@ export const App: React.FC = () => {
     }
     await api.deleteProject(projectId);
     const { projects: pList } = await api.listProjects();
-    setProjects(pList);
-    if (activeProjectId === projectId && pList[0]) {
-      await handleSelectProject(pList[0]);
+    const filtered = pList.filter((p) => p.name !== CHAT_CHIT_PROJECT_NAME);
+    setProjects(filtered);
+    if (activeProjectId === projectId && filtered[0]) {
+      await handleSelectProject(filtered[0]);
     }
   };
 
@@ -610,11 +655,10 @@ export const App: React.FC = () => {
     if (!activeSessionId) return;
     const { brief } = await api.buildGeminiBrief(activeSessionId, composerText.trim() || undefined);
     setGeminiBrief(brief);
-    setShowRightPanel(true);
-    setRightTab("gemini");
+    setMainView("gemini");
     if (window.hivemindDesktop?.pasteToGemini) {
       await window.hivemindDesktop.pasteToGemini(brief);
-      notify("Copied Shared Context brief — press Ctrl+V in Gemini Web panel!");
+      notify("Copied Shared Context brief — press Ctrl+V in Gemini Web!");
     } else {
       await navigator.clipboard.writeText(brief).catch(() => {});
       notify("Copied Shared Context brief to clipboard for Gemini Web!");
@@ -678,21 +722,44 @@ export const App: React.FC = () => {
           <div className="driver-toggle" style={{ height: 28, alignItems: "center" }}>
             <button
               type="button"
-              className={mainView === "workspace" ? "active-cli" : ""}
+              className={mainView === "cook" ? "active-cli" : ""}
               style={{ fontSize: 11, padding: "5px 10px", display: "inline-flex", alignItems: "center", gap: 5 }}
-              onClick={() => setMainView("workspace")}
-              title="Open Projects, Sessions, and Multi-Agent Chat Workspace"
+              onClick={() => {
+                setMainView("cook");
+                if (activeProject && !sessions.some((s) => s.id === activeSessionId) && sessions[0]) {
+                  setActiveSessionId(sessions[0].id);
+                }
+              }}
+              title="Cook — Projects, coding sessions, roles, worktrees, and MCP"
             >
-              <MessageSquare size={12} /> Workspace
+              <Flame size={12} /> Cook
+            </button>
+            <button
+              type="button"
+              className={mainView === "chat-chit" ? "active-cli" : ""}
+              style={{ fontSize: 11, padding: "5px 10px", display: "inline-flex", alignItems: "center", gap: 5 }}
+              onClick={() => void handleSwitchToChatChit()}
+              title="Chat-Chit — Standalone multi-agent conversations outside coding projects"
+            >
+              <MessageCircle size={12} /> Chat-Chit
+            </button>
+            <button
+              type="button"
+              className={mainView === "gemini" ? "active-mcp" : ""}
+              style={{ fontSize: 11, padding: "5px 10px", display: "inline-flex", alignItems: "center", gap: 5 }}
+              onClick={() => setMainView("gemini")}
+              title="Gemini Web — Dedicated full-view embedded gemini.google.com (0 token cost)"
+            >
+              <Globe size={12} /> Gemini Web
             </button>
             <button
               type="button"
               className={mainView === "roster" ? "active-mcp" : ""}
               style={{ fontSize: 11, padding: "5px 10px", display: "inline-flex", alignItems: "center", gap: 5 }}
               onClick={() => setMainView("roster")}
-              title="Open global Agent Roster setup (install CLIs, API keys, CLI/MCP toggle)"
+              title="Agent Roster — Global setup for CLIs, MCP agents, API keys, and quotas"
             >
-              <Bot size={12} /> Agent Roster ({readyAgents.length}/{agents.length})
+              <Bot size={12} /> Roster ({readyAgents.length}/{agents.length})
             </button>
           </div>
           <button
@@ -744,17 +811,16 @@ export const App: React.FC = () => {
           >
             {theme === "dark" ? <Sun size={13} /> : <Moon size={13} />}
           </button>
-          <button
-            className="btn btn-cyan"
-            onClick={() => {
-              setShowRightPanel((v) => !v);
-              setRightTab("gemini");
-            }}
-            title="Toggle right inspector panel (Gemini Web, Usage, MCP, Git, Context)"
-          >
-            <Globe size={13} />
-            <span>{showRightPanel ? "Hide Panel" : "Gemini Web"}</span>
-          </button>
+          {(mainView === "cook" || mainView === "chat-chit") && (
+            <button
+              className="btn btn-cyan"
+              onClick={() => setShowRightPanel((v) => !v)}
+              title="Toggle right inspector panel (Usage, MCP, Git, Context)"
+            >
+              <Activity size={13} />
+              <span>{showRightPanel ? "Hide Inspector" : "Inspector"}</span>
+            </button>
+          )}
         </div>
       </header>
 
@@ -776,21 +842,161 @@ export const App: React.FC = () => {
             onSwitchDriver={(a, next) => void handleSwitchAgentDriver(a, next)}
             onInstallCli={(a) => void handleInstallAgentCli(a)}
           />
-        ) : (
-          <>
-            {/* Left Sidebar: Projects -> Nested Sessions Tree + Skills */}
-            <aside className="sidebar">
-              <div className="sidebar-section">
-                <div className="section-header">
-                  <span>Projects ({projects.length})</span>
+        ) : mainView === "gemini" ? (
+          <div style={{ flex: 1, display: "flex", flexDirection: "column", minWidth: 0, background: "var(--bg-0)" }}>
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                padding: "8px 16px",
+                borderBottom: "1px solid var(--border)",
+                background: "var(--bg-1)",
+                gap: 8,
+                flexWrap: "wrap",
+              }}
+            >
+              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <Globe size={15} color="var(--cyan)" />
+                <strong>Gemini Web</strong>
+                <span style={{ fontSize: 11, color: "var(--text-2)" }}>
+                  Free Q&amp;A using your Google account (0 token leak to other agents)
+                </span>
+              </div>
+              <div style={{ display: "flex", gap: 6 }}>
+                <button
+                  className="btn btn-sm btn-cyan"
+                  onClick={handleSendContextToGemini}
+                  title="Copy Shared Context from active session to clipboard and focus Gemini Web"
+                >
+                  <Sparkles size={11} /> Send Context
+                </button>
+                {isDesktop ? (
                   <button
                     className="btn btn-sm"
-                    onClick={handleOpenProject}
-                    title="Open a new project folder"
+                    onClick={() => window.hivemindDesktop?.reloadGemini()}
+                    title="Reload embedded Gemini Web page"
                   >
-                    <Plus size={11} /> Open
+                    <RefreshCw size={11} /> Reload
                   </button>
+                ) : (
+                  <a
+                    className="btn btn-sm"
+                    href="https://gemini.google.com"
+                    target="_blank"
+                    rel="noreferrer"
+                    style={{ textDecoration: "none" }}
+                  >
+                    <Globe size={11} /> Open gemini.google.com
+                  </a>
+                )}
+              </div>
+            </div>
+
+            <div style={{ flex: 1, display: "flex", minHeight: 0, padding: 12, gap: 12 }}>
+              <div ref={geminiHostRef} className="gemini-host-box" style={{ flex: 1 }}>
+                {isDesktop ? (
+                  <span>Loading embedded Gemini Web...</span>
+                ) : (
+                  <div style={{ padding: 16, textAlign: "center", fontSize: 12, width: "100%", overflow: "hidden" }}>
+                    <p style={{ margin: "0 0 8px", color: "var(--text-1)" }}>
+                      Run <strong>HiveMindStudio Desktop</strong> to embed <code>gemini.google.com</code> directly here.
+                    </p>
+                    {geminiBrief && (
+                      <pre className="code-block" style={{ maxHeight: 360, textAlign: "left" }}>
+                        {geminiBrief}
+                      </pre>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              <div
+                style={{
+                  width: 300,
+                  flexShrink: 0,
+                  background: "var(--bg-1)",
+                  border: "1px solid var(--border)",
+                  borderRadius: 10,
+                  padding: 12,
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: 10,
+                }}
+              >
+                <strong style={{ fontSize: 13 }}>Import Reply to Session</strong>
+                <div style={{ fontSize: 11, color: "var(--text-2)" }}>
+                  Target: <strong>{activeSession?.title ?? "Active session"}</strong>
                 </div>
+                <div className="field">
+                  <label>Visibility</label>
+                  <select
+                    value={importVisibility}
+                    onChange={(e) => setImportVisibility(e.target.value as EventVisibility)}
+                  >
+                    <option value="private">Private (0 token leak)</option>
+                    <option value="shared">Shared (all agents see)</option>
+                  </select>
+                </div>
+                <div className="field" style={{ flex: 1 }}>
+                  <label>Paste Gemini Web Answer</label>
+                  <textarea
+                    style={{ flex: 1, minHeight: 160, resize: "none" }}
+                    value={importText}
+                    onChange={(e) => setImportText(e.target.value)}
+                    placeholder="Paste useful answer from Gemini Web here..."
+                  />
+                </div>
+                <button className="btn btn-primary" onClick={handleImportGeminiReply}>
+                  Save Reply to Session
+                </button>
+              </div>
+            </div>
+          </div>
+        ) : (
+          <>
+            {/* Left Sidebar: Cook (Projects -> Sessions Tree) OR Chat-Chit (Standalone Sessions) */}
+            <aside className="sidebar">
+              {mainView === "chat-chit" ? (
+                <div className="sidebar-section" style={{ borderBottom: "none" }}>
+                  <div className="section-header">
+                    <span>Chat-Chit ({chatChitSessions.length})</span>
+                    <button
+                      className="btn btn-sm"
+                      onClick={() => void handleNewChatChit()}
+                      title="Start a new standalone conversation"
+                    >
+                      <Plus size={11} /> New
+                    </button>
+                  </div>
+                  {chatChitSessions.map((s) => (
+                    <div
+                      key={s.id}
+                      className={`session-item ${s.id === activeSessionId ? "active" : ""}`}
+                      onClick={() => setActiveSessionId(s.id)}
+                    >
+                      <div style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
+                        <MessageCircle size={12} color={s.id === activeSessionId ? "var(--cyan)" : "var(--text-2)"} />
+                        <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                          {s.title}
+                        </span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <>
+                  <div className="sidebar-section">
+                    <div className="section-header">
+                      <span>Cook · Projects ({projects.length})</span>
+                      <button
+                        className="btn btn-sm"
+                        onClick={handleOpenProject}
+                        title="Open a new project folder"
+                      >
+                        <Plus size={11} /> Open
+                      </button>
+                    </div>
 
                 {projects.map((p) => {
                   const isExpanded = expandedProjects[p.id] ?? p.id === activeProjectId;
@@ -894,6 +1100,8 @@ export const App: React.FC = () => {
                   ))
                 )}
               </div>
+                </>
+              )}
             </aside>
 
             {/* Center Workspace: Sub-tabs [Chat | Roles & Manager] */}
@@ -911,7 +1119,7 @@ export const App: React.FC = () => {
               >
                 <div style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0, fontSize: 12 }}>
                   <strong style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                    {activeProject?.name ?? "Project"}
+                    {mainView === "chat-chit" ? "Chat-Chit" : activeProject?.name ?? "Project"}
                   </strong>
                   <span style={{ color: "var(--text-2)" }}>/</span>
                   <span style={{ color: "var(--text-1)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
@@ -919,29 +1127,31 @@ export const App: React.FC = () => {
                   </span>
                 </div>
 
-                <div className="driver-toggle" style={{ height: 26, alignItems: "center" }}>
-                  <button
-                    type="button"
-                    className={workspaceSubTab === "chat" ? "active-cli" : ""}
-                    style={{ fontSize: 11, padding: "4px 10px", display: "inline-flex", alignItems: "center", gap: 4 }}
-                    onClick={() => setWorkspaceSubTab("chat")}
-                    title="Shared Blackboard chat for this session"
-                  >
-                    <MessageSquare size={11} /> Chat
-                  </button>
-                  <button
-                    type="button"
-                    className={workspaceSubTab === "roles" ? "active-mcp" : ""}
-                    style={{ fontSize: 11, padding: "4px 10px", display: "inline-flex", alignItems: "center", gap: 4 }}
-                    onClick={() => setWorkspaceSubTab("roles")}
-                    title="Configure Manager, Role Flags, Model, Effort, and Scopes for this project"
-                  >
-                    <Users size={11} /> Roles &amp; Manager
-                  </button>
-                </div>
+                {mainView === "cook" && (
+                  <div className="driver-toggle" style={{ height: 26, alignItems: "center" }}>
+                    <button
+                      type="button"
+                      className={workspaceSubTab === "chat" ? "active-cli" : ""}
+                      style={{ fontSize: 11, padding: "4px 10px", display: "inline-flex", alignItems: "center", gap: 4 }}
+                      onClick={() => setWorkspaceSubTab("chat")}
+                      title="Shared Blackboard chat for this session"
+                    >
+                      <MessageSquare size={11} /> Chat
+                    </button>
+                    <button
+                      type="button"
+                      className={workspaceSubTab === "roles" ? "active-mcp" : ""}
+                      style={{ fontSize: 11, padding: "4px 10px", display: "inline-flex", alignItems: "center", gap: 4 }}
+                      onClick={() => setWorkspaceSubTab("roles")}
+                      title="Configure Manager, Role Flags, Model, Effort, and Scopes for this project"
+                    >
+                      <Users size={11} /> Roles &amp; Manager
+                    </button>
+                  </div>
+                )}
               </div>
 
-              {workspaceSubTab === "roles" ? (
+              {mainView === "cook" && workspaceSubTab === "roles" ? (
                 <ProjectRolesTab
                   project={activeProject}
                   readyAgents={readyAgents}
@@ -1239,36 +1449,33 @@ export const App: React.FC = () => {
           <aside className="right-panel">
             <div className="panel-tabs">
               <button
-                className={`panel-tab ${rightTab === "gemini" ? "active" : ""}`}
-                onClick={() => setRightTab("gemini")}
-                title="Embedded Gemini Web — free technical Q&A with zero token cost on other agents"
-              >
-                <Globe size={12} /> Gemini
-              </button>
-              <button
                 className={`panel-tab ${rightTab === "usage" ? "active" : ""}`}
                 onClick={() => setRightTab("usage")}
                 title="Subscription plan, 5h & weekly usage, reset countdown, and cost breakdown"
               >
                 <Activity size={12} /> Usage
               </button>
-              <button
-                className={`panel-tab ${rightTab === "mcp" ? "active" : ""}`}
-                onClick={() => setRightTab("mcp")}
-                title="Shared MCP Host — connect MCP servers once for all agents"
-              >
-                <Plug size={12} /> MCP ({mcpServers.filter((s) => s.connected).length})
-              </button>
-              <button
-                className={`panel-tab ${rightTab === "git" ? "active" : ""}`}
-                onClick={() => {
-                  setRightTab("git");
-                  void refreshWorktrees();
-                }}
-                title="Parallel Git Worktrees, Diff viewer, and 1-click Merge"
-              >
-                <GitBranch size={12} /> Git ({worktrees.length})
-              </button>
+              {mainView === "cook" && (
+                <>
+                  <button
+                    className={`panel-tab ${rightTab === "mcp" ? "active" : ""}`}
+                    onClick={() => setRightTab("mcp")}
+                    title="Shared MCP Host — connect MCP servers once for all agents"
+                  >
+                    <Plug size={12} /> MCP ({mcpServers.filter((s) => s.connected).length})
+                  </button>
+                  <button
+                    className={`panel-tab ${rightTab === "git" ? "active" : ""}`}
+                    onClick={() => {
+                      setRightTab("git");
+                      void refreshWorktrees();
+                    }}
+                    title="Parallel Git Worktrees, Diff viewer, and 1-click Merge"
+                  >
+                    <GitBranch size={12} /> Git ({worktrees.length})
+                  </button>
+                </>
+              )}
               <button
                 className={`panel-tab ${rightTab === "context" ? "active" : ""}`}
                 onClick={() => {
@@ -1282,71 +1489,6 @@ export const App: React.FC = () => {
             </div>
 
             <div className="panel-body">
-              {rightTab === "gemini" && (
-                <>
-                  <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                    <button className="btn btn-sm btn-cyan" onClick={handleSendContextToGemini}>
-                      <Sparkles size={11} /> Send Context
-                    </button>
-                    {isDesktop ? (
-                      <button className="btn btn-sm" onClick={() => window.hivemindDesktop?.reloadGemini()}>
-                        <RefreshCw size={11} /> Reload
-                      </button>
-                    ) : (
-                      <a
-                        className="btn btn-sm"
-                        href="https://gemini.google.com"
-                        target="_blank"
-                        rel="noreferrer"
-                        style={{ textDecoration: "none" }}
-                      >
-                        <Globe size={11} /> Open gemini.google.com
-                      </a>
-                    )}
-                  </div>
-
-                  <div ref={geminiHostRef} className="gemini-host-box">
-                    {isDesktop ? (
-                      <span>Loading embedded Gemini Web...</span>
-                    ) : (
-                      <div style={{ padding: 14, textAlign: "center", fontSize: 12, width: "100%", overflow: "hidden" }}>
-                        <p style={{ margin: "0 0 8px", color: "#cbd5e1" }}>
-                          Run <strong>HiveMindStudio Desktop</strong> to embed <code>gemini.google.com</code> directly here.
-                        </p>
-                        {geminiBrief && (
-                          <pre className="code-block" style={{ maxHeight: 280, textAlign: "left" }}>
-                            {geminiBrief}
-                          </pre>
-                        )}
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="field">
-                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                      <label>Import Gemini Web Reply</label>
-                      <select
-                        value={importVisibility}
-                        onChange={(e) => setImportVisibility(e.target.value as EventVisibility)}
-                        style={{ padding: "2px 6px", fontSize: 11 }}
-                      >
-                        <option value="private">Private (0 token leak)</option>
-                        <option value="shared">Shared (all agents see)</option>
-                      </select>
-                    </div>
-                    <textarea
-                      rows={3}
-                      value={importText}
-                      onChange={(e) => setImportText(e.target.value)}
-                      placeholder="Paste helpful answer from Gemini Web here..."
-                    />
-                    <button className="btn btn-sm btn-primary" onClick={handleImportGeminiReply}>
-                      Save Reply to Thread
-                    </button>
-                  </div>
-                </>
-              )}
-
               {rightTab === "usage" && (
                 <>
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
