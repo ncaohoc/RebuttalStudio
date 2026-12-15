@@ -33,12 +33,12 @@ export const MarkdownView: React.FC<Props> = ({ content }) => {
           <code
             key={idx}
             style={{
-              background: "#0b1220",
-              border: "1px solid #25324d",
+              background: "var(--bg-2)",
+              border: "1px solid var(--border)",
               borderRadius: 4,
               padding: "1px 4px",
               fontSize: "0.92em",
-              color: "#7dd3fc",
+              color: "var(--cyan)",
             }}
           >
             {p.slice(1, -1)}
@@ -62,13 +62,13 @@ export const MarkdownView: React.FC<Props> = ({ content }) => {
                 display: "flex",
                 justifyContent: "space-between",
                 alignItems: "center",
-                background: "#131c31",
-                border: "1px solid #25324d",
+                background: "var(--bg-2)",
+                border: "1px solid var(--border)",
                 borderBottom: "none",
                 borderRadius: "6px 6px 0 0",
                 padding: "3px 8px",
                 fontSize: 10,
-                color: "#94a3b8",
+                color: "var(--text-2)",
               }}
             >
               <span>{b.lang}</span>

@@ -12,6 +12,7 @@ import {
   Globe,
   MessageSquare,
   Minimize2,
+  Moon,
   Plug,
   Plus,
   RefreshCw,
@@ -21,6 +22,7 @@ import {
   ShieldAlert,
   Sparkles,
   Square,
+  Sun,
   Trash2,
   Wrench,
   X,
@@ -55,17 +57,17 @@ function formatResetCountdown(resetsAt: string | undefined, nowMs: number): stri
   const target = Date.parse(resetsAt);
   if (Number.isNaN(target)) return "";
   const diffMs = target - nowMs;
-  if (diffMs <= 0) return "Đã reset, chờ cập nhật";
+  if (diffMs <= 0) return "Reset elapsed, awaiting update";
   const totalMin = Math.ceil(diffMs / 60_000);
   const days = Math.floor(totalMin / 1440);
   const hours = Math.floor((totalMin % 1440) / 60);
   const mins = totalMin % 60;
   const clock = new Date(target).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
   if (days > 0) {
-    const weekday = new Date(target).toLocaleDateString("vi-VN", { weekday: "short" });
-    return `Reset ${weekday}, ${clock}`;
+    const weekday = new Date(target).toLocaleDateString("en-US", { weekday: "short" });
+    return `Resets ${weekday}, ${clock}`;
   }
-  return `Reset sau ${hours > 0 ? `${hours}h ` : ""}${mins}m (${clock})`;
+  return `Resets in ${hours > 0 ? `${hours}h ` : ""}${mins}m (${clock})`;
 }
 
 interface StreamLane {
@@ -108,6 +110,14 @@ export const App: React.FC = () => {
   const [showRightPanel, setShowRightPanel] = useState(true);
   const [editingAgent, setEditingAgent] = useState<AgentConfig | "new" | null>(null);
   const [rescanning, setRescanning] = useState(false);
+  const [theme, setTheme] = useState<"dark" | "light">(() =>
+    localStorage.getItem("hivemind-theme") === "light" ? "light" : "dark"
+  );
+
+  useEffect(() => {
+    document.documentElement.setAttribute("data-theme", theme);
+    localStorage.setItem("hivemind-theme", theme);
+  }, [theme]);
 
   // MCP Add form
   const [mcpName, setMcpName] = useState("");
@@ -504,7 +514,7 @@ export const App: React.FC = () => {
     const target = projects.find((p) => p.id === projectId);
     if (
       !window.confirm(
-        `Xóa project "${target?.name ?? projectId}" khỏi HiveMindStudio?\nTất cả các thread hội thoại thuộc project này sẽ bị xóa (file code trên ổ đĩa vẫn giữ nguyên).`
+        `Remove project "${target?.name ?? projectId}" from HiveMindStudio?\nAll conversation threads in this project will be deleted (files on disk are untouched).`
       )
     ) {
       return;
@@ -628,9 +638,9 @@ export const App: React.FC = () => {
           <button
             className="workspace-pill"
             onClick={handleChangeWorkspace}
-            title="Mở hoặc chuyển sang một thư mục Project khác"
+            title="Open or switch to another project folder"
           >
-            <FolderOpen size={13} color="#38bdf8" />
+            <FolderOpen size={13} color="var(--cyan)" />
             <span>{activeSession?.workspacePath ?? "."}</span>
           </button>
         </div>
@@ -668,12 +678,19 @@ export const App: React.FC = () => {
 
         <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
           <button
+            className="btn"
+            onClick={() => setTheme((t) => (t === "dark" ? "light" : "dark"))}
+            title={theme === "dark" ? "Switch to Light Mode" : "Switch to Dark Mode"}
+          >
+            {theme === "dark" ? <Sun size={13} /> : <Moon size={13} />}
+          </button>
+          <button
             className="btn btn-cyan"
             onClick={() => {
               setShowRightPanel((v) => !v);
               setRightTab("gemini");
             }}
-            title="Ẩn hoặc hiện bảng công cụ bên phải (Gemini Web, Usage, MCP, Git, Context)"
+            title="Toggle right inspector panel (Gemini Web, Usage, MCP, Git, Context)"
           >
             <Globe size={13} />
             <span>{showRightPanel ? "Hide Panel" : "Gemini Web"}</span>
@@ -692,7 +709,7 @@ export const App: React.FC = () => {
               <button
                 className="btn btn-sm"
                 onClick={handleOpenProject}
-                title="Mở thêm một thư mục dự án (Project) mới"
+                title="Open a new project folder"
               >
                 <Plus size={11} /> Open
               </button>
@@ -737,7 +754,7 @@ export const App: React.FC = () => {
               <button
                 className="btn btn-sm"
                 onClick={handleNewSession}
-                title="Tạo luồng hội thoại (Thread) mới trong Project đang chọn"
+                title="Start a new thread in the current project"
               >
                 <Plus size={11} /> New
               </button>
@@ -766,14 +783,14 @@ export const App: React.FC = () => {
                   className="btn btn-sm"
                   onClick={handleRescanAgents}
                   disabled={rescanning}
-                  title="Quét lại các CLI đã cài trên máy và kiểm tra API Key"
+                  title="Rescan installed CLIs on PATH and check configured API keys"
                 >
                   <RefreshCw size={10} /> {rescanning ? "..." : "Scan"}
                 </button>
                 <button
                   className="btn btn-sm"
                   onClick={() => setEditingAgent("new")}
-                  title="Thêm một Agent mới (CLI, MCP hoặc LLM API)"
+                  title="Add a new agent (CLI, MCP, or LLM API)"
                 >
                   <Plus size={11} />
                 </button>
@@ -821,15 +838,15 @@ export const App: React.FC = () => {
                         onChange={() => handleToggleAgent(agent)}
                         title={
                           isAvailable
-                            ? "Bật hoặc tắt agent này trong nhóm làm việc"
-                            : `Đang khóa: ${avail?.reason ?? "Chưa cài CLI hoặc thiếu API Key"}`
+                            ? "Enable or disable this agent"
+                            : `Locked: ${avail?.reason ?? "CLI not installed or missing API key"}`
                         }
                       />
                       <button
                         className="btn btn-sm"
                         style={{ padding: "2px 4px" }}
                         onClick={() => setEditingAgent(agent)}
-                        title="Cài đặt Role Flag theo Project, Model, Effort, API Key và mốc Quota"
+                        title="Configure project role flag, model, effort, API key, and quota"
                       >
                         <Settings size={11} />
                       </button>
@@ -841,12 +858,12 @@ export const App: React.FC = () => {
                     {agent.driver === "api" ? (
                       <span className="badge badge-api">api</span>
                     ) : (
-                      <div className="driver-toggle" title="Chuyển chế độ gọi agent này qua CLI hoặc qua MCP">
+                      <div className="driver-toggle" title="Switch between calling this agent via CLI or MCP">
                         <button
                           type="button"
                           className={agent.driver === "cli" ? "active-cli" : ""}
                           onClick={() => void handleSwitchAgentDriver(agent, "cli")}
-                          title="Gọi agent này trực tiếp qua CLI cài trên máy"
+                          title="Run this agent via local CLI"
                         >
                           CLI
                         </button>
@@ -854,7 +871,7 @@ export const App: React.FC = () => {
                           type="button"
                           className={agent.driver === "mcp" ? "active-mcp" : ""}
                           onClick={() => void handleSwitchAgentDriver(agent, "mcp")}
-                          title="Gọi agent này thông qua MCP Server đã kết nối"
+                          title="Run this agent via connected MCP server"
                         >
                           MCP
                         </button>
@@ -873,8 +890,8 @@ export const App: React.FC = () => {
                       onClick={() => void handleToggleManager(agent)}
                       title={
                         isProjManager
-                          ? `Đang là Manager của "${activeProject?.name ?? "project"}" (bấm để tắt cờ Manager)`
-                          : `Đặt làm Manager cho "${activeProject?.name ?? "project"}": nhận yêu cầu trước rồi chia việc cho các agent khác để tiết kiệm token`
+                          ? `Current Manager for "${activeProject?.name ?? "project"}" (click to clear)`
+                          : `Set as Manager for "${activeProject?.name ?? "project"}": receives requests first and delegates sub-tasks to workers to save tokens`
                       }
                     >
                       <Crown size={10} color={isProjManager ? "#fbbf24" : "#64748b"} />
@@ -925,7 +942,7 @@ export const App: React.FC = () => {
                       style={{ marginTop: 6, width: "100%", justifyContent: "center" }}
                       disabled={installingAgentId !== null}
                       onClick={() => void handleInstallAgentCli(agent)}
-                      title={`Tự động cài đặt ${agent.name} CLI chính chủ qua npm`}
+                      title={`Install official ${agent.name} CLI globally via npm`}
                     >
                       <Download size={11} />
                       <span>{installingAgentId === agent.id ? "Installing CLI..." : "Install CLI"}</span>
@@ -1022,8 +1039,8 @@ export const App: React.FC = () => {
                     }
                     title={
                       ev.visibility === "private"
-                        ? "Chia sẻ tin nhắn này vào Shared Context để mọi agent khác đọc được"
-                        : "Chuyển sang Private (ẩn khỏi các agent khác để không tốn token đọc lại)"
+                        ? "Promote to Shared Context so all peer agents can read it"
+                        : "Make Private so peer agents do not spend tokens reading it"
                     }
                   >
                     {ev.visibility === "private" ? <Share2 size={11} /> : <EyeOff size={11} />}
@@ -1125,7 +1142,7 @@ export const App: React.FC = () => {
                     key={a.id}
                     className="btn btn-sm"
                     onClick={() => setComposerText((t) => `${t}${t && !t.endsWith(" ") ? " " : ""}@${a.handle} `)}
-                    title={`Chèn @${a.handle} để gọi đích danh ${a.name}`}
+                    title={`Insert @${a.handle} to address ${a.name} directly`}
                   >
                     @{a.handle}
                   </button>
@@ -1134,7 +1151,7 @@ export const App: React.FC = () => {
                   <button
                     className="btn btn-sm"
                     onClick={() => setComposerText((t) => `${t}${t && !t.endsWith(" ") ? " " : ""}@all `)}
-                    title="Gọi tất cả các agent đang bật cùng lúc"
+                    title="Dispatch to all enabled agents in parallel"
                   >
                     @all
                   </button>
@@ -1142,13 +1159,13 @@ export const App: React.FC = () => {
               </div>
 
               <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-                <div className="driver-toggle" style={{ height: 24, alignItems: "center" }} title="Chọn phương thức gọi agent cho lượt gửi này">
+                <div className="driver-toggle" style={{ height: 24, alignItems: "center" }} title="Override agent dispatch transport for this turn">
                   <button
                     type="button"
                     className={transport === "auto" ? "active-cli" : ""}
                     style={{ fontSize: 10, padding: "4px 7px" }}
                     onClick={() => setTransport("auto")}
-                    title="Auto: gọi theo phương thức riêng đã chọn trên từng thẻ Agent"
+                    title="Auto: use each agent's own selected CLI/MCP/API mode"
                   >
                     Auto
                   </button>
@@ -1157,7 +1174,7 @@ export const App: React.FC = () => {
                     className={transport === "cli" ? "active-cli" : ""}
                     style={{ fontSize: 10, padding: "4px 7px" }}
                     onClick={() => setTransport("cli")}
-                    title="CLI: ép gọi lượt này thông qua CLI trên máy"
+                    title="CLI: force this turn to invoke agents via local CLI"
                   >
                     CLI
                   </button>
@@ -1166,7 +1183,7 @@ export const App: React.FC = () => {
                     className={transport === "mcp" ? "active-mcp" : ""}
                     style={{ fontSize: 10, padding: "4px 7px" }}
                     onClick={() => setTransport("mcp")}
-                    title="MCP: ép gọi lượt này thông qua MCP Server đã kết nối"
+                    title="MCP: force this turn to invoke agents via connected MCP servers"
                   >
                     MCP
                   </button>
@@ -1178,7 +1195,7 @@ export const App: React.FC = () => {
                     await api.setApprovalPolicy(next);
                     setApprovalPolicy(next);
                   }}
-                  title="Chính sách duyệt lệnh cho API agent: Ask = hỏi duyệt trước khi ghi file/chạy lệnh; Auto = tự động cho phép"
+                  title="Tool approval gate for API agents: Ask before file writes/shell/MCP, or Auto-approve"
                 >
                   <ShieldAlert size={11} />
                   <span>Gate: {approvalPolicy === "ask" ? "Ask" : "Auto"}</span>
@@ -1186,7 +1203,7 @@ export const App: React.FC = () => {
                 <button
                   className={`btn btn-sm ${useWorktrees ? "btn-cyan" : ""}`}
                   onClick={() => setUseWorktrees((v) => !v)}
-                  title="Bật Git Worktree cô lập: khi nhiều agent chạy song song, mỗi agent làm trên 1 nhánh worktree riêng để không đụng file nhau"
+                  title="Isolate parallel agents in separate Git Worktrees to avoid file conflicts"
                 >
                   <GitBranch size={11} />
                   <span>Worktrees: {useWorktrees ? "On" : "Off"}</span>
@@ -1194,7 +1211,7 @@ export const App: React.FC = () => {
                 <button
                   className={`btn btn-sm ${visibility === "private" ? "btn-cyan" : ""}`}
                   onClick={() => setVisibility((v) => (v === "shared" ? "private" : "shared"))}
-                  title="Shared: lưu vào bộ nhớ chung cho mọi agent; Private: chỉ agent được hỏi thấy (0 rò rỉ token sang agent khác)"
+                  title="Shared: visible to all agents; Private: only the target agent sees it (zero token leak)"
                 >
                   {visibility === "private" ? <EyeOff size={11} /> : <Eye size={11} />}
                   <span>{visibility === "private" ? "Private" : "Shared"}</span>
@@ -1202,14 +1219,14 @@ export const App: React.FC = () => {
                 <button
                   className="btn btn-sm"
                   onClick={handleCompact}
-                  title="Nén lịch sử hội thoại cũ thành 1 Checkpoint tóm tắt để giảm token cho các lượt sau"
+                  title="Compact older messages into a checkpoint summary to reduce token usage"
                 >
                   <Minimize2 size={11} /> Compact
                 </button>
                 <button
                   className="btn btn-sm btn-cyan"
                   onClick={handleSendContextToGemini}
-                  title="Gom ngữ cảnh hiện tại vào clipboard và mở Gemini Web để hỏi kỹ thuật miễn phí (0 token)"
+                  title="Copy current Shared Context brief and focus Gemini Web for free technical Q&A"
                 >
                   <Sparkles size={11} /> Gemini Web
                 </button>
@@ -1232,7 +1249,7 @@ export const App: React.FC = () => {
                 className="btn btn-primary"
                 style={{ height: 42, padding: "0 16px" }}
                 onClick={handleSend}
-                title="Gửi yêu cầu (Enter để gửi, Shift+Enter để xuống dòng)"
+                title="Send message (Enter to send, Shift+Enter for newline)"
               >
                 <Send size={14} /> Send
               </button>
@@ -1242,7 +1259,7 @@ export const App: React.FC = () => {
                   className="btn"
                   style={{ height: 42, borderColor: "#f43f5e", color: "#fb7185" }}
                   onClick={() => void handleStopRuns()}
-                  title="Dừng ngay tất cả các agent đang chạy"
+                  title="Stop all currently running agents"
                 >
                   <Square size={13} /> Stop
                 </button>
@@ -1258,21 +1275,21 @@ export const App: React.FC = () => {
               <button
                 className={`panel-tab ${rightTab === "gemini" ? "active" : ""}`}
                 onClick={() => setRightTab("gemini")}
-                title="Gemini Web nhúng trực tiếp — hỏi kỹ thuật miễn phí, không tốn token agent khác"
+                title="Embedded Gemini Web — free technical Q&A with zero token cost on other agents"
               >
                 <Globe size={12} /> Gemini
               </button>
               <button
                 className={`panel-tab ${rightTab === "usage" ? "active" : ""}`}
                 onClick={() => setRightTab("usage")}
-                title="Xem gói đăng ký, lượng dùng 5h/tuần, thời gian reset và chi phí từng agent"
+                title="Subscription plan, 5h & weekly usage, reset countdown, and cost breakdown"
               >
                 <Activity size={12} /> Usage
               </button>
               <button
                 className={`panel-tab ${rightTab === "mcp" ? "active" : ""}`}
                 onClick={() => setRightTab("mcp")}
-                title="Quản lý Shared MCP Host — kết nối MCP Server dùng chung cho các agent"
+                title="Shared MCP Host — connect MCP servers once for all agents"
               >
                 <Plug size={12} /> MCP ({mcpServers.filter((s) => s.connected).length})
               </button>
@@ -1282,7 +1299,7 @@ export const App: React.FC = () => {
                   setRightTab("git");
                   void refreshWorktrees();
                 }}
-                title="Quản lý Git Worktree song song, xem Diff và Merge 1-click"
+                title="Parallel Git Worktrees, Diff viewer, and 1-click Merge"
               >
                 <GitBranch size={12} /> Git ({worktrees.length})
               </button>
@@ -1292,7 +1309,7 @@ export const App: React.FC = () => {
                   setRightTab("context");
                   if (inspectAgentId) void handleInspectContext(inspectAgentId);
                 }}
-                title="Context Inspector — xem trước chính xác prompt sẽ gửi cho từng agent"
+                title="Context Inspector — preview the exact compiled prompt for each agent"
               >
                 <Code2 size={12} /> Ctx
               </button>
@@ -1400,57 +1417,61 @@ export const App: React.FC = () => {
                           </span>
                         </div>
 
-                        {u.available && fiveHrWin && fiveHrWin.usedPercent !== undefined && (
+                        {u.available && fiveHrWin && (
                           <div style={{ marginTop: 8 }}>
-                            <div style={{ display: "flex", justifyContent: "space-between", fontSize: 11 }}>
-                              <span>5 giờ</span>
-                              <strong>{fiveHrWin.usedPercent}%</strong>
-                              <span style={{ color: "#94a3b8", fontSize: 10 }}>
+                            <div style={{ display: "flex", justifyContent: "space-between", fontSize: 11, gap: 6 }}>
+                              <span>5h window</span>
+                              {fiveHrWin.usedPercent !== undefined && <strong>{fiveHrWin.usedPercent}%</strong>}
+                              <span style={{ color: "var(--text-2)", fontSize: 10 }}>
                                 {formatResetCountdown(fiveHrWin.resetsAt, nowMs)}
                               </span>
                             </div>
-                            <div className="progress-track">
-                              <div
-                                className="progress-fill"
-                                style={{
-                                  width: `${Math.min(100, fiveHrWin.usedPercent)}%`,
-                                  background: barColor(fiveHrWin.usedPercent),
-                                }}
-                              />
-                            </div>
+                            {fiveHrWin.usedPercent !== undefined && (
+                              <div className="progress-track">
+                                <div
+                                  className="progress-fill"
+                                  style={{
+                                    width: `${Math.min(100, fiveHrWin.usedPercent)}%`,
+                                    background: barColor(fiveHrWin.usedPercent),
+                                  }}
+                                />
+                              </div>
+                            )}
                           </div>
                         )}
 
-                        {u.available && weeklyWin && weeklyWin.usedPercent !== undefined && (
+                        {u.available && weeklyWin && (
                           <div style={{ marginTop: 6 }}>
-                            <div style={{ display: "flex", justifyContent: "space-between", fontSize: 11 }}>
-                              <span>Tuần (7 ngày)</span>
-                              <strong>{weeklyWin.usedPercent}%</strong>
-                              <span style={{ color: "#94a3b8", fontSize: 10 }}>
+                            <div style={{ display: "flex", justifyContent: "space-between", fontSize: 11, gap: 6 }}>
+                              <span>Weekly (7d)</span>
+                              {weeklyWin.usedPercent !== undefined && <strong>{weeklyWin.usedPercent}%</strong>}
+                              <span style={{ color: "var(--text-2)", fontSize: 10 }}>
                                 {formatResetCountdown(weeklyWin.resetsAt, nowMs)}
                               </span>
                             </div>
-                            <div className="progress-track">
-                              <div
-                                className="progress-fill"
-                                style={{
-                                  width: `${Math.min(100, weeklyWin.usedPercent)}%`,
-                                  background: barColor(weeklyWin.usedPercent),
-                                }}
-                              />
-                            </div>
+                            {weeklyWin.usedPercent !== undefined && (
+                              <div className="progress-track">
+                                <div
+                                  className="progress-fill"
+                                  style={{
+                                    width: `${Math.min(100, weeklyWin.usedPercent)}%`,
+                                    background: barColor(weeklyWin.usedPercent),
+                                  }}
+                                />
+                              </div>
+                            )}
                           </div>
                         )}
 
-                        <div style={{ fontSize: 11, color: "#cbd5e1", marginTop: 7, lineHeight: 1.55 }}>
+                        <div style={{ fontSize: 11, color: "var(--text-1)", marginTop: 7, lineHeight: 1.55 }}>
                           <div>
-                            {u.windowHours}h: <strong>{u.windowTotalTokens.toLocaleString()}</strong> tok | Tuần:{" "}
+                            {u.windowHours}h: <strong>{u.windowTotalTokens.toLocaleString()}</strong> tok | Weekly:{" "}
                             <strong>{u.weeklyTokens.toLocaleString()}</strong> tok
                           </div>
                           <div>
                             Cache: <strong>{u.windowCacheReadTokens.toLocaleString()}</strong> | Reqs:{" "}
-                            <strong>{u.windowRequests}</strong> | Giá:{" "}
-                            <strong>{u.windowCostUsd !== null ? `$${u.windowCostUsd.toFixed(4)}` : "Chưa có giá"}</strong>
+                            <strong>{u.windowRequests}</strong> | Cost:{" "}
+                            <strong>{u.windowCostUsd !== null ? `$${u.windowCostUsd.toFixed(4)}` : "No pricing"}</strong>
                           </div>
                           {u.rateLimitResetAt && (
                             <div style={{ color: "#38bdf8", fontSize: 10 }}>
@@ -1620,7 +1641,7 @@ export const App: React.FC = () => {
                                 onClick={async () => {
                                   if (
                                     !window.confirm(
-                                      `Xóa worktree "${wt.branch}"? Mọi thay đổi chưa merge trong worktree này sẽ bị mất.`
+                                      `Remove worktree "${wt.branch}"? Any unmerged changes in this worktree will be lost.`
                                     )
                                   ) {
                                     return;

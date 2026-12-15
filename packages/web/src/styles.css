@@ -7,11 +7,37 @@
   --text-0: #f1f5f9;
   --text-1: #cbd5e1;
   --text-2: #94a3b8;
+  --user-bg: #131c31;
+  --user-border: #2c3e66;
+  --lane-bg: #0d1628;
+  --toast-bg: #0f2438;
+  --toast-text: #bae6fd;
   --amber: #f59e0b;
   --cyan: #38bdf8;
   --emerald: #10b981;
   --violet: #a855f7;
   --rose: #f43f5e;
+}
+
+[data-theme="light"] {
+  --bg-0: #f8fafc;
+  --bg-1: #ffffff;
+  --bg-2: #f1f5f9;
+  --bg-3: #e2e8f0;
+  --border: #cbd5e1;
+  --text-0: #0f172a;
+  --text-1: #334155;
+  --text-2: #64748b;
+  --user-bg: #eff6ff;
+  --user-border: #93c5fd;
+  --lane-bg: #f0f9ff;
+  --toast-bg: #0f172a;
+  --toast-text: #f8fafc;
+  --amber: #d97706;
+  --cyan: #0284c7;
+  --emerald: #059669;
+  --violet: #7c3aed;
+  --rose: #e11d48;
 }
 
 * {
@@ -298,8 +324,8 @@ html, body, #root {
 }
 
 .event-card.user {
-  background: #131c31;
-  border-color: #2c3e66;
+  background: var(--user-bg);
+  border-color: var(--user-border);
 }
 
 .event-card.private {
@@ -338,8 +364,8 @@ html, body, #root {
 }
 
 .lane-card {
-  background: #0d1628;
-  border: 1px solid rgba(56, 189, 248, 0.4);
+  background: var(--lane-bg);
+  border: 1px solid rgba(56, 189, 248, 0.45);
   border-radius: 10px;
   padding: 10px 12px;
   min-width: 0;
@@ -468,7 +494,7 @@ html, body, #root {
   min-height: 320px;
   border-radius: 8px;
   border: 1px solid var(--border);
-  background: #060911;
+  background: var(--bg-0);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -577,13 +603,13 @@ html, body, #root {
   left: 16px;
   z-index: 200;
   max-width: min(460px, 85vw);
-  background: #0f2438;
+  background: var(--toast-bg);
   border: 1px solid rgba(56, 189, 248, 0.5);
   border-radius: 8px;
   padding: 8px 14px;
   font-size: 12px;
-  color: #bae6fd;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+  color: var(--toast-text);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
 }
 
 pre.code-block {
