@@ -93,6 +93,7 @@ export interface ProjectInfo {
   id: string;
   name: string;
   path: string;
+  managerAgentId?: string;
   createdAt: string;
   updatedAt: string;
   sessionCount?: number;

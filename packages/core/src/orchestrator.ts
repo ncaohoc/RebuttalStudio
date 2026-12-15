@@ -223,6 +223,17 @@ export class HiveOrchestrator extends EventEmitter {
     this.store.deleteProject(projectId);
   }
 
+  setProjectManager(projectId: string, agentId: string | null): ProjectInfo | null {
+    if (agentId && !(this.availabilityMap.get(agentId)?.available ?? false)) {
+      throw new Error(`Agent "${agentId}" is not available to be Manager.`);
+    }
+    if (agentId) {
+      const a = this.store.listAgents().find((x) => x.id === agentId);
+      if (a && !a.enabled) this.store.upsertAgent({ ...a, enabled: true });
+    }
+    return this.store.setProjectManager(projectId, agentId);
+  }
+
   listProjectRoles(projectId: string): ProjectAgentRole[] {
     return this.store.listProjectRoles(projectId);
   }
@@ -514,7 +525,8 @@ export class HiveOrchestrator extends EventEmitter {
   private resolveTargets(
     content: string,
     explicitTargetIds?: string[],
-    explicitScopes?: Record<string, string[]>
+    explicitScopes?: Record<string, string[]>,
+    projectManagerId?: string
   ): Array<{ agent: AgentConfig; scopes?: string[] }> {
     const readyAgents = this.store
       .listAgents()
@@ -553,9 +565,13 @@ export class HiveOrchestrator extends EventEmitter {
 
     if (matched.size > 0) return Array.from(matched.values());
 
-    // Manager Mode: if no explicit @mention was given, route ONLY to the Manager agent first!
-    const manager = readyAgents.find((a) => a.isManager);
-    if (manager) return [{ agent: manager }];
+    // Per-Project Manager Mode: route ONLY to this project's Manager agent first!
+    if (projectManagerId) {
+      const projManager = readyAgents.find((a) => a.id === projectManagerId);
+      if (projManager) return [{ agent: projManager }];
+    }
+    const fallbackManager = readyAgents.find((a) => a.isManager);
+    if (fallbackManager) return [{ agent: fallbackManager }];
 
     return readyAgents.length > 0 ? [{ agent: readyAgents[0] }] : [];
   }
@@ -567,8 +583,15 @@ export class HiveOrchestrator extends EventEmitter {
     const session = this.store.getSession(req.sessionId);
     if (!session) throw new Error(`Session not found: ${req.sessionId}`);
 
+    const project = session.projectId ? this.store.getProject(session.projectId) : null;
+    const projectManagerId = project?.managerAgentId;
     const hasExplicitMention = /@[a-zA-Z0-9_-]+/.test(req.content) || Boolean(req.targetAgentIds?.length);
-    const targets = this.resolveTargets(req.content, req.targetAgentIds, req.scopesByAgent);
+    const targets = this.resolveTargets(
+      req.content,
+      req.targetAgentIds,
+      req.scopesByAgent,
+      projectManagerId
+    );
     const visibility: EventVisibility = req.visibility ?? "shared";
 
     const userEvent = this.store.appendEvent({
@@ -586,12 +609,16 @@ export class HiveOrchestrator extends EventEmitter {
     const useWorktrees = Boolean(req.useWorktrees) && targets.length > 1;
     const transport: DispatchTransport = req.transport ?? "auto";
 
-    // Check if this turn is routed to the Manager agent for Lead-Worker delegation
+    // Check if this turn is routed to the Project's Manager agent for Lead-Worker delegation
     const readyAgents = this.store
       .listAgents()
       .filter((a) => a.enabled && (this.availabilityMap.get(a.id)?.available ?? false));
-    const isManagerTurn =
-      !hasExplicitMention && targets.length === 1 && Boolean(targets[0].agent.isManager);
+    const isTargetManager =
+      targets.length === 1 &&
+      (projectManagerId
+        ? targets[0].agent.id === projectManagerId
+        : Boolean(targets[0].agent.isManager));
+    const isManagerTurn = !hasExplicitMention && isTargetManager;
     const managerWorkers = isManagerTurn
       ? readyAgents.filter((a) => a.id !== targets[0].agent.id)
       : undefined;

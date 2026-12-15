@@ -69,6 +69,14 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ agentId }),
     }),
+  setProjectManager: (projectId: string, agentId: string | null) =>
+    jsonFetch<{ project: ProjectInfo | null; agents: AgentConfig[] }>(
+      `/api/projects/${encodeURIComponent(projectId)}/manager`,
+      {
+        method: "POST",
+        body: JSON.stringify({ agentId }),
+      }
+    ),
   stopAllRuns: () =>
     jsonFetch<{ stopped: number }>("/api/runs/stop", {
       method: "POST",

@@ -47,6 +47,7 @@ export class EventStore {
         id TEXT PRIMARY KEY,
         name TEXT NOT NULL,
         path TEXT NOT NULL UNIQUE,
+        manager_agent_id TEXT,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
       );
@@ -128,9 +129,14 @@ export class EventStore {
       );
     `);
 
-    // Safe migration for existing DBs that predate projects/project_id
+    // Safe migration for existing DBs that predate projects/project_id/manager_agent_id
     try {
       this.db.exec(`ALTER TABLE sessions ADD COLUMN project_id TEXT;`);
+    } catch {
+      // column already exists
+    }
+    try {
+      this.db.exec(`ALTER TABLE projects ADD COLUMN manager_agent_id TEXT;`);
     } catch {
       // column already exists
     }
@@ -149,9 +155,9 @@ export class EventStore {
   createOrGetProject(workspacePath: string, customName?: string): ProjectInfo {
     const normalized = path.resolve(workspacePath || ".");
     const existing = this.db
-      .prepare(`SELECT id, name, path, created_at, updated_at FROM projects WHERE path = ?`)
+      .prepare(`SELECT id, name, path, manager_agent_id, created_at, updated_at FROM projects WHERE path = ?`)
       .get(normalized) as
-      | { id: string; name: string; path: string; created_at: string; updated_at: string }
+      | { id: string; name: string; path: string; manager_agent_id: string | null; created_at: string; updated_at: string }
       | undefined;
 
     if (existing) {
@@ -159,6 +165,7 @@ export class EventStore {
         id: existing.id,
         name: existing.name,
         path: existing.path,
+        managerAgentId: existing.manager_agent_id ?? undefined,
         createdAt: existing.created_at,
         updatedAt: existing.updated_at,
       };
@@ -180,7 +187,7 @@ export class EventStore {
   listProjects(): ProjectInfo[] {
     const rows = this.db
       .prepare(
-        `SELECT p.id, p.name, p.path, p.created_at, p.updated_at,
+        `SELECT p.id, p.name, p.path, p.manager_agent_id, p.created_at, p.updated_at,
                 (SELECT COUNT(*) FROM sessions s WHERE s.project_id = p.id) AS session_count
          FROM projects p
          ORDER BY p.updated_at DESC`
@@ -189,6 +196,7 @@ export class EventStore {
       id: string;
       name: string;
       path: string;
+      manager_agent_id: string | null;
       created_at: string;
       updated_at: string;
       session_count: number;
@@ -198,6 +206,7 @@ export class EventStore {
       id: r.id,
       name: r.name,
       path: r.path,
+      managerAgentId: r.manager_agent_id ?? undefined,
       createdAt: r.created_at,
       updatedAt: r.updated_at,
       sessionCount: Number(r.session_count),
@@ -206,18 +215,27 @@ export class EventStore {
 
   getProject(projectId: string): ProjectInfo | null {
     const r = this.db
-      .prepare(`SELECT id, name, path, created_at, updated_at FROM projects WHERE id = ?`)
+      .prepare(`SELECT id, name, path, manager_agent_id, created_at, updated_at FROM projects WHERE id = ?`)
       .get(projectId) as
-      | { id: string; name: string; path: string; created_at: string; updated_at: string }
+      | { id: string; name: string; path: string; manager_agent_id: string | null; created_at: string; updated_at: string }
       | undefined;
     if (!r) return null;
     return {
       id: r.id,
       name: r.name,
       path: r.path,
+      managerAgentId: r.manager_agent_id ?? undefined,
       createdAt: r.created_at,
       updatedAt: r.updated_at,
     };
+  }
+
+  setProjectManager(projectId: string, agentId: string | null): ProjectInfo | null {
+    const now = new Date().toISOString();
+    this.db
+      .prepare(`UPDATE projects SET manager_agent_id = ?, updated_at = ? WHERE id = ?`)
+      .run(agentId ?? null, now, projectId);
+    return this.getProject(projectId);
   }
 
   deleteProject(projectId: string): void {

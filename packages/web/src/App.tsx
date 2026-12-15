@@ -381,18 +381,23 @@ export const App: React.FC = () => {
   };
 
   const handleToggleManager = async (agent: AgentConfig) => {
+    if (!activeProjectId) return;
     const avail = availabilityMap[agent.id];
     if (!avail?.available) {
       notify(`Cannot set ${agent.name} as Manager: ${avail?.reason ?? "Not available"}`);
       return;
     }
-    const nextId = agent.isManager ? null : agent.id;
-    const { agents: updated } = await api.setManagerAgent(nextId);
-    setAgents(updated);
+    const isCurrentProjManager = activeProject?.managerAgentId === agent.id;
+    const nextId = isCurrentProjManager ? null : agent.id;
+    const res = await api.setProjectManager(activeProjectId, nextId);
+    if (res.project) {
+      setProjects((prev) => prev.map((p) => (p.id === res.project!.id ? { ...p, ...res.project } : p)));
+    }
+    setAgents(res.agents);
     notify(
       nextId
-        ? `👑 ${agent.name} is now Manager — unmentioned requests go to it first to delegate tasks.`
-        : `Cleared Manager flag.`
+        ? `👑 ${agent.name} is now Manager for project "${activeProject?.name ?? ""}"`
+        : `Cleared Manager flag for project "${activeProject?.name ?? ""}"`
     );
   };
 
@@ -643,7 +648,7 @@ export const App: React.FC = () => {
               >
                 <span className="agent-dot" style={{ background: a.color }} />
                 <span>
-                  {a.isManager ? "👑 " : ""}@{a.handle}
+                  {activeProject?.managerAgentId === a.id ? "👑 " : ""}@{a.handle}
                 </span>
                 {u?.planLabel && <span style={{ color: "#94a3b8", fontSize: 10 }}>[{u.planLabel}]</span>}
                 <strong style={{ color: usedColor }}>
@@ -781,13 +786,14 @@ export const App: React.FC = () => {
               const roleLabel = pRole?.roleFlag || agent.roleFlag;
               const effModel = pRole?.model || agent.model;
               const effLevel = pRole?.effort || agent.effort;
+              const isProjManager = activeProject?.managerAgentId === agent.id;
               return (
                 <div
                   key={agent.id}
                   className="agent-card"
                   style={{
                     opacity: isAvailable && agent.enabled ? 1 : 0.6,
-                    borderColor: agent.isManager ? "rgba(245, 158, 11, 0.7)" : undefined,
+                    borderColor: isProjManager ? "rgba(245, 158, 11, 0.7)" : undefined,
                   }}
                   title={avail?.reason ?? "Checking availability..."}
                 >
@@ -831,17 +837,17 @@ export const App: React.FC = () => {
                         disabled={!isAvailable}
                         style={{
                           padding: "2px 4px",
-                          background: agent.isManager ? "rgba(245, 158, 11, 0.25)" : undefined,
-                          borderColor: agent.isManager ? "#f59e0b" : undefined,
+                          background: isProjManager ? "rgba(245, 158, 11, 0.25)" : undefined,
+                          borderColor: isProjManager ? "#f59e0b" : undefined,
                         }}
                         onClick={() => void handleToggleManager(agent)}
                         title={
-                          agent.isManager
-                            ? "Manager Flag ON (click to clear)"
-                            : "Set as Manager (receives requests first and delegates to workers)"
+                          isProjManager
+                            ? `Manager for "${activeProject?.name ?? "project"}" (click to clear)`
+                            : `Set as Manager for "${activeProject?.name ?? "project"}"`
                         }
                       >
-                        <Crown size={11} color={agent.isManager ? "#fbbf24" : "#64748b"} />
+                        <Crown size={11} color={isProjManager ? "#fbbf24" : "#64748b"} />
                       </button>
                       <input
                         type="checkbox"
@@ -866,9 +872,9 @@ export const App: React.FC = () => {
                   </div>
 
                   {/* Project Role Flag + Model + Effort strip */}
-                  {(agent.isManager || roleLabel || effModel) && (
+                  {(isProjManager || roleLabel || effModel) && (
                     <div style={{ display: "flex", flexWrap: "wrap", gap: 4, marginTop: 5 }}>
-                      {agent.isManager && <span className="badge badge-cli">👑 Manager</span>}
+                      {isProjManager && <span className="badge badge-cli">👑 Manager</span>}
                       {roleLabel && <span className="badge badge-private">{roleLabel}</span>}
                       {effModel && (
                         <span style={{ fontSize: 10, color: "#94a3b8" }}>

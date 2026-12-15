@@ -84,6 +84,14 @@ export async function startHiveServer(options: StartServerOptions = {}) {
     return { ok: true };
   });
 
+  app.post<{ Params: { id: string }; Body: { agentId: string | null } }>(
+    "/api/projects/:id/manager",
+    async (req) => ({
+      project: orchestrator.setProjectManager(req.params.id, req.body?.agentId ?? null),
+      agents: orchestrator.listPublicAgents(),
+    })
+  );
+
   app.get<{ Params: { id: string } }>("/api/projects/:id/roles", async (req) => ({
     roles: orchestrator.listProjectRoles(req.params.id),
   }));
