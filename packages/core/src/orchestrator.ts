@@ -75,6 +75,18 @@ export const DEFAULT_AGENTS: AgentConfig[] = [
     quotaCeilingTokens: 1_000_000,
   },
   {
+    id: "agy-cli",
+    name: "Antigravity",
+    handle: "agy",
+    color: "#ec4899",
+    enabled: true,
+    driver: "cli",
+    cliPreset: "agy",
+    cliCommand: "agy",
+    quotaWindowHours: 5,
+    quotaCeilingTokens: 500_000,
+  },
+  {
     id: "openai-api",
     name: "OpenAI API",
     handle: "gpt",
@@ -116,8 +128,9 @@ export class HiveOrchestrator extends EventEmitter {
       this.broadcast({ type: "locks_updated", locks });
     });
 
-    if (this.store.listAgents().length === 0) {
-      for (const agent of DEFAULT_AGENTS) {
+    const existingIds = new Set(this.store.listAgents().map((a) => a.id));
+    for (const agent of DEFAULT_AGENTS) {
+      if (!existingIds.has(agent.id)) {
         this.store.upsertAgent(agent);
       }
     }

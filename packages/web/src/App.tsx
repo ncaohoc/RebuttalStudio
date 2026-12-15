@@ -487,7 +487,7 @@ export const App: React.FC = () => {
                 <img src="/logo.svg" alt="" width={44} height={44} style={{ marginBottom: 10 }} />
                 <h3 style={{ margin: "0 0 6px", color: "#f1f5f9" }}>HiveMindStudio Shared Blackboard</h3>
                 <p style={{ margin: 0, fontSize: 12 }}>
-                  Tag <code>@claude</code>, <code>@codex</code>, <code>@gemini</code>, <code>@qwen</code>, or run parallel tasks with scopes:{" "}
+                  Tag <code>@agy</code>, <code>@claude</code>, <code>@codex</code>, <code>@gemini</code>, <code>@qwen</code>, or run parallel tasks with scopes:{" "}
                   <code>@claude [src/api/**] ... @codex [src/ui/**] ...</code>
                 </p>
               </div>
