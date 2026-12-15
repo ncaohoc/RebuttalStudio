@@ -83,8 +83,18 @@ export interface AgentRuntimeState {
   lastSeenSeqId: number;
 }
 
+export interface ProjectInfo {
+  id: string;
+  name: string;
+  path: string;
+  createdAt: string;
+  updatedAt: string;
+  sessionCount?: number;
+}
+
 export interface SessionInfo {
   id: string;
+  projectId?: string;
   title: string;
   workspacePath: string;
   createdAt: string;

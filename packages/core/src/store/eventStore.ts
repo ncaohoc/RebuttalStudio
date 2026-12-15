@@ -7,6 +7,7 @@ import type {
   CanonicalEvent,
   EventType,
   EventVisibility,
+  ProjectInfo,
   SessionInfo,
   UsageSample,
 } from "@hivemind/shared";
@@ -39,8 +40,17 @@ export class EventStore {
 
   private initSchema(): void {
     this.db.exec(`
+      CREATE TABLE IF NOT EXISTS projects (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        path TEXT NOT NULL UNIQUE,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
       CREATE TABLE IF NOT EXISTS sessions (
         id TEXT PRIMARY KEY,
+        project_id TEXT,
         title TEXT NOT NULL,
         workspace_path TEXT NOT NULL,
         created_at TEXT NOT NULL,
@@ -95,29 +105,145 @@ export class EventStore {
       CREATE INDEX IF NOT EXISTS idx_usage_agent_time
         ON usage_records(agent_id, timestamp);
     `);
+
+    // Safe migration for existing DBs that predate projects/project_id
+    try {
+      this.db.exec(`ALTER TABLE sessions ADD COLUMN project_id TEXT;`);
+    } catch {
+      // column already exists
+    }
+
+    // Backfill projects for any legacy sessions without project_id
+    const legacy = this.db
+      .prepare(`SELECT id, workspace_path FROM sessions WHERE project_id IS NULL`)
+      .all() as Array<{ id: string; workspace_path: string }>;
+    for (const row of legacy) {
+      const proj = this.createOrGetProject(row.workspace_path || ".");
+      this.db.prepare(`UPDATE sessions SET project_id = ? WHERE id = ?`).run(proj.id, row.id);
+    }
+  }
+
+  // --- Projects ---
+  createOrGetProject(workspacePath: string, customName?: string): ProjectInfo {
+    const normalized = path.resolve(workspacePath || ".");
+    const existing = this.db
+      .prepare(`SELECT id, name, path, created_at, updated_at FROM projects WHERE path = ?`)
+      .get(normalized) as
+      | { id: string; name: string; path: string; created_at: string; updated_at: string }
+      | undefined;
+
+    if (existing) {
+      return {
+        id: existing.id,
+        name: existing.name,
+        path: existing.path,
+        createdAt: existing.created_at,
+        updatedAt: existing.updated_at,
+      };
+    }
+
+    const id = crypto.randomUUID();
+    const now = new Date().toISOString();
+    const name = customName?.trim() || path.basename(normalized) || normalized;
+    this.db
+      .prepare(
+        `INSERT INTO projects (id, name, path, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?)`
+      )
+      .run(id, name, normalized, now, now);
+
+    return { id, name, path: normalized, createdAt: now, updatedAt: now, sessionCount: 0 };
+  }
+
+  listProjects(): ProjectInfo[] {
+    const rows = this.db
+      .prepare(
+        `SELECT p.id, p.name, p.path, p.created_at, p.updated_at,
+                (SELECT COUNT(*) FROM sessions s WHERE s.project_id = p.id) AS session_count
+         FROM projects p
+         ORDER BY p.updated_at DESC`
+      )
+      .all() as Array<{
+      id: string;
+      name: string;
+      path: string;
+      created_at: string;
+      updated_at: string;
+      session_count: number;
+    }>;
+
+    return rows.map((r) => ({
+      id: r.id,
+      name: r.name,
+      path: r.path,
+      createdAt: r.created_at,
+      updatedAt: r.updated_at,
+      sessionCount: Number(r.session_count),
+    }));
+  }
+
+  getProject(projectId: string): ProjectInfo | null {
+    const r = this.db
+      .prepare(`SELECT id, name, path, created_at, updated_at FROM projects WHERE id = ?`)
+      .get(projectId) as
+      | { id: string; name: string; path: string; created_at: string; updated_at: string }
+      | undefined;
+    if (!r) return null;
+    return {
+      id: r.id,
+      name: r.name,
+      path: r.path,
+      createdAt: r.created_at,
+      updatedAt: r.updated_at,
+    };
+  }
+
+  deleteProject(projectId: string): void {
+    this.db.prepare(`DELETE FROM sessions WHERE project_id = ?`).run(projectId);
+    this.db.prepare(`DELETE FROM projects WHERE id = ?`).run(projectId);
   }
 
   // --- Sessions ---
-  createSession(title: string, workspacePath: string): SessionInfo {
+  createSession(title: string, workspacePath: string, projectId?: string): SessionInfo {
+    const project = projectId ? this.getProject(projectId) : null;
+    const resolvedProj = project ?? this.createOrGetProject(workspacePath);
     const id = crypto.randomUUID();
     const now = new Date().toISOString();
     this.db
       .prepare(
-        `INSERT INTO sessions (id, title, workspace_path, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?)`
+        `INSERT INTO sessions (id, project_id, title, workspace_path, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?)`
       )
-      .run(id, title, workspacePath, now, now);
-    return { id, title, workspacePath, createdAt: now, updatedAt: now };
+      .run(id, resolvedProj.id, title, resolvedProj.path, now, now);
+    this.db.prepare(`UPDATE projects SET updated_at = ? WHERE id = ?`).run(now, resolvedProj.id);
+    return {
+      id,
+      projectId: resolvedProj.id,
+      title,
+      workspacePath: resolvedProj.path,
+      createdAt: now,
+      updatedAt: now,
+    };
   }
 
-  listSessions(): SessionInfo[] {
-    const rows = this.db
-      .prepare(
-        `SELECT id, title, workspace_path, created_at, updated_at
-         FROM sessions ORDER BY updated_at DESC`
-      )
-      .all() as Array<{
+  listSessions(projectId?: string): SessionInfo[] {
+    const rows = (
+      projectId
+        ? this.db
+            .prepare(
+              `SELECT id, project_id, title, workspace_path, created_at, updated_at
+               FROM sessions WHERE project_id = ? ORDER BY updated_at DESC`
+            )
+            .all(projectId)
+        : this.db
+            .prepare(
+              `SELECT id, project_id, title, workspace_path, created_at, updated_at
+               FROM sessions ORDER BY updated_at DESC`
+            )
+            .all()
+    ) as Array<{
       id: string;
+      project_id: string | null;
       title: string;
       workspace_path: string;
       created_at: string;
@@ -125,6 +251,7 @@ export class EventStore {
     }>;
     return rows.map((r) => ({
       id: r.id,
+      projectId: r.project_id ?? undefined,
       title: r.title,
       workspacePath: r.workspace_path,
       createdAt: r.created_at,
@@ -135,12 +262,13 @@ export class EventStore {
   getSession(sessionId: string): SessionInfo | null {
     const r = this.db
       .prepare(
-        `SELECT id, title, workspace_path, created_at, updated_at
+        `SELECT id, project_id, title, workspace_path, created_at, updated_at
          FROM sessions WHERE id = ?`
       )
       .get(sessionId) as
       | {
           id: string;
+          project_id: string | null;
           title: string;
           workspace_path: string;
           created_at: string;
@@ -150,6 +278,7 @@ export class EventStore {
     if (!r) return null;
     return {
       id: r.id,
+      projectId: r.project_id ?? undefined,
       title: r.title,
       workspacePath: r.workspace_path,
       createdAt: r.created_at,
@@ -158,10 +287,11 @@ export class EventStore {
   }
 
   updateSessionWorkspace(sessionId: string, workspacePath: string): void {
+    const proj = this.createOrGetProject(workspacePath);
     const now = new Date().toISOString();
     this.db
-      .prepare(`UPDATE sessions SET workspace_path = ?, updated_at = ? WHERE id = ?`)
-      .run(workspacePath, now, sessionId);
+      .prepare(`UPDATE sessions SET project_id = ?, workspace_path = ?, updated_at = ? WHERE id = ?`)
+      .run(proj.id, proj.path, now, sessionId);
   }
 
   // --- Events ---

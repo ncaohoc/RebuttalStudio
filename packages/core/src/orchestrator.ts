@@ -14,6 +14,7 @@ import type {
   ImportExternalReplyRequest,
   McpServerConfig,
   McpServerStatus,
+  ProjectInfo,
   SendMessageRequest,
   ServerWsMessage,
   SessionInfo,
@@ -29,7 +30,11 @@ import {
   compileDeltaForCliAgent,
   compileForApiAgent,
 } from "./compiler/contextCompiler.js";
-import { checkAgentAvailability, checkAllAgentsAvailability } from "./drivers/agentDoctor.js";
+import {
+  checkAgentAvailability,
+  checkAllAgentsAvailability,
+  installCliForAgent,
+} from "./drivers/agentDoctor.js";
 import { runApiAgent } from "./drivers/apiDriver.js";
 import { runCliAgent } from "./drivers/cliDriver.js";
 import { runMcpAgent } from "./drivers/mcpDriver.js";
@@ -191,13 +196,36 @@ export class HiveOrchestrator extends EventEmitter {
     return Array.from(this.availabilityMap.values());
   }
 
-  // --- Sessions ---
-  listSessions(): SessionInfo[] {
-    return this.store.listSessions();
+  async installAgentCli(agentId: string): Promise<{ ok: boolean; output: string }> {
+    const agent = this.store.listAgents().find((a) => a.id === agentId);
+    if (!agent) return { ok: false, output: `Agent not found: ${agentId}` };
+    const result = await installCliForAgent(agent);
+    await this.refreshAvailability(true);
+    return result;
   }
 
-  createSession(title: string, workspacePath: string): SessionInfo {
-    return this.store.createSession(title, workspacePath);
+  // --- Projects ---
+  listProjects(): ProjectInfo[] {
+    return this.store.listProjects();
+  }
+
+  openProject(workspacePath: string, name?: string): ProjectInfo {
+    const project = this.store.createOrGetProject(workspacePath, name);
+    void this.mcpHost.syncAndConnect(project.path);
+    return project;
+  }
+
+  deleteProject(projectId: string): void {
+    this.store.deleteProject(projectId);
+  }
+
+  // --- Sessions ---
+  listSessions(projectId?: string): SessionInfo[] {
+    return this.store.listSessions(projectId);
+  }
+
+  createSession(title: string, workspacePath: string, projectId?: string): SessionInfo {
+    return this.store.createSession(title, workspacePath, projectId);
   }
 
   getSession(sessionId: string): SessionInfo | null {

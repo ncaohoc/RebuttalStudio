@@ -57,15 +57,33 @@ export async function startHiveServer(options: StartServerOptions = {}) {
 
   app.get("/api/health", async () => ({ ok: true, name: "HiveMindStudio", port }));
 
-  // --- Sessions ---
-  app.get("/api/sessions", async () => ({ sessions: orchestrator.listSessions() }));
+  // --- Projects ---
+  app.get("/api/projects", async () => ({ projects: orchestrator.listProjects() }));
 
-  app.post<{ Body: { title?: string; workspacePath?: string } }>("/api/sessions", async (req) => {
-    const title = req.body?.title?.trim() || `Session ${new Date().toLocaleTimeString()}`;
-    const workspacePath = req.body?.workspacePath?.trim() || process.cwd();
-    const session = orchestrator.createSession(title, workspacePath);
-    return { session };
+  app.post<{ Body: { path: string; name?: string } }>("/api/projects", async (req) => {
+    const project = orchestrator.openProject(req.body.path, req.body.name);
+    return { project };
   });
+
+  app.delete<{ Params: { id: string } }>("/api/projects/:id", async (req) => {
+    orchestrator.deleteProject(req.params.id);
+    return { ok: true };
+  });
+
+  // --- Sessions ---
+  app.get<{ Querystring: { projectId?: string } }>("/api/sessions", async (req) => ({
+    sessions: orchestrator.listSessions(req.query.projectId),
+  }));
+
+  app.post<{ Body: { title?: string; workspacePath?: string; projectId?: string } }>(
+    "/api/sessions",
+    async (req) => {
+      const title = req.body?.title?.trim() || `Thread ${new Date().toLocaleTimeString()}`;
+      const workspacePath = req.body?.workspacePath?.trim() || process.cwd();
+      const session = orchestrator.createSession(title, workspacePath, req.body?.projectId);
+      return { session };
+    }
+  );
 
   app.patch<{ Params: { id: string }; Body: { workspacePath: string } }>(
     "/api/sessions/:id/workspace",
@@ -138,6 +156,19 @@ export async function startHiveServer(options: StartServerOptions = {}) {
       summaries: orchestrator.getUsageSummaries(req.query.sessionId),
     };
   });
+
+  app.post<{ Params: { id: string }; Querystring: { sessionId?: string } }>(
+    "/api/agents/:id/install-cli",
+    async (req) => {
+      const result = await orchestrator.installAgentCli(req.params.id);
+      return {
+        ...result,
+        agents: orchestrator.listAgents(),
+        availability: orchestrator.listAvailability(),
+        summaries: orchestrator.getUsageSummaries(req.query.sessionId),
+      };
+    }
+  );
 
   app.put<{ Body: AgentConfig }>("/api/agents", async (req) => {
     return orchestrator.upsertAgent(req.body);

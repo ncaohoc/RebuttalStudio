@@ -3,11 +3,13 @@ import {
   Activity,
   Check,
   Code2,
+  Download,
   Eye,
   EyeOff,
   FolderOpen,
   GitBranch,
   Globe,
+  MessageSquare,
   Minimize2,
   Plug,
   Plus,
@@ -34,6 +36,7 @@ import type {
   EventVisibility,
   FileLockInfo,
   McpServerStatus,
+  ProjectInfo,
   ServerWsMessage,
   SessionInfo,
   SkillSummary,
@@ -53,12 +56,15 @@ interface StreamLane {
 type RightTab = "gemini" | "usage" | "mcp" | "git" | "context";
 
 export const App: React.FC = () => {
+  const [projects, setProjects] = useState<ProjectInfo[]>([]);
+  const [activeProjectId, setActiveProjectId] = useState<string>("");
   const [sessions, setSessions] = useState<SessionInfo[]>([]);
   const [activeSessionId, setActiveSessionId] = useState<string>("");
   const [events, setEvents] = useState<CanonicalEvent[]>([]);
   const [agents, setAgents] = useState<AgentConfig[]>([]);
   const [agentStates, setAgentStates] = useState<Record<string, AgentRuntimeState>>({});
   const [availabilityMap, setAvailabilityMap] = useState<Record<string, AgentAvailability>>({});
+  const [installingAgentId, setInstallingAgentId] = useState<string | null>(null);
   const [usageSummaries, setUsageSummaries] = useState<AgentUsageSummary[]>([]);
   const [skills, setSkills] = useState<SkillSummary[]>([]);
   const [locks, setLocks] = useState<FileLockInfo[]>([]);
@@ -97,6 +103,11 @@ export const App: React.FC = () => {
   const geminiHostRef = useRef<HTMLDivElement>(null);
   const isDesktop = Boolean(window.hivemindDesktop?.isDesktop);
 
+  const activeProject = useMemo(
+    () => projects.find((p) => p.id === activeProjectId) ?? null,
+    [projects, activeProjectId]
+  );
+
   const activeSession = useMemo(
     () => sessions.find((s) => s.id === activeSessionId) ?? null,
     [sessions, activeSessionId]
@@ -116,29 +127,38 @@ export const App: React.FC = () => {
   useEffect(() => {
     (async () => {
       const [
-        { sessions: sList },
+        { projects: pList },
         { agents: aList, states, availability },
         { locks: lList },
         { servers: mList },
         { policy, pending },
       ] = await Promise.all([
-        api.listSessions(),
+        api.listProjects(),
         api.listAgents(),
         api.listLocks(),
         api.listMcp(),
         api.getApprovals(),
       ]);
 
-      let currentId = sList[0]?.id ?? "";
-      if (!currentId) {
-        const created = await api.createSession("Main Hive Session", ".");
+      let projList = pList;
+      if (projList.length === 0) {
+        const createdProj = await api.openProject(".", "Default Workspace");
+        projList = [createdProj.project];
+      }
+      setProjects(projList);
+      const firstProj = projList[0];
+      setActiveProjectId(firstProj.id);
+
+      const { sessions: sList } = await api.listSessions(firstProj.id);
+      if (sList.length === 0) {
+        const created = await api.createSession("Main Thread", firstProj.path, firstProj.id);
         setSessions([created.session]);
-        currentId = created.session.id;
+        setActiveSessionId(created.session.id);
       } else {
         setSessions(sList);
+        setActiveSessionId(sList[0].id);
       }
 
-      setActiveSessionId(currentId);
       setAgents(aList);
       if (aList[0]) setInspectAgentId(aList[0].id);
 
@@ -336,33 +356,76 @@ export const App: React.FC = () => {
     setUsageSummaries(summaries);
   };
 
+  const handleSelectProject = async (project: ProjectInfo) => {
+    setActiveProjectId(project.id);
+    const { sessions: sList } = await api.listSessions(project.id);
+    if (sList.length === 0) {
+      const created = await api.createSession("Main Thread", project.path, project.id);
+      setSessions([created.session]);
+      setActiveSessionId(created.session.id);
+    } else {
+      setSessions(sList);
+      setActiveSessionId(sList[0].id);
+    }
+    const { servers } = await api.syncMcp(sList[0]?.id);
+    setMcpServers(servers);
+  };
+
+  const handleOpenProject = async () => {
+    let picked: string | null = null;
+    if (window.hivemindDesktop?.pickFolder) {
+      picked = await window.hivemindDesktop.pickFolder();
+    } else {
+      picked = window.prompt("Enter project folder path:", activeProject?.path ?? ".");
+    }
+    if (!picked?.trim()) return;
+    const { project } = await api.openProject(picked.trim());
+    const { projects: pList } = await api.listProjects();
+    setProjects(pList);
+    await handleSelectProject(project);
+    notify(`Opened project: ${project.name}`);
+  };
+
+  const handleDeleteProject = async (projectId: string) => {
+    await api.deleteProject(projectId);
+    const { projects: pList } = await api.listProjects();
+    setProjects(pList);
+    if (activeProjectId === projectId && pList[0]) {
+      await handleSelectProject(pList[0]);
+    }
+  };
+
+  const handleInstallAgentCli = async (agent: AgentConfig) => {
+    setInstallingAgentId(agent.id);
+    notify(`Installing ${agent.name} CLI via npm... this may take 20-60s.`);
+    try {
+      const res = await api.installAgentCli(agent.id, activeSessionId);
+      setAgents(res.agents);
+      const map: Record<string, AgentAvailability> = {};
+      for (const av of res.availability) map[av.agentId] = av;
+      setAvailabilityMap(map);
+      setUsageSummaries(res.summaries);
+      notify(res.ok ? `Installed ${agent.name} CLI successfully!` : res.output.slice(0, 180));
+    } catch (err: unknown) {
+      notify(`Install failed: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setInstallingAgentId(null);
+    }
+  };
+
   const handleNewSession = async () => {
-    const wsPath = activeSession?.workspacePath ?? ".";
-    const { session } = await api.createSession(`Hive ${sessions.length + 1}`, wsPath);
+    const proj = activeProject;
+    const wsPath = proj?.path ?? activeSession?.workspacePath ?? ".";
+    const { session } = await api.createSession(`Thread ${sessions.length + 1}`, wsPath, proj?.id);
     setSessions((prev) => [session, ...prev]);
     setActiveSessionId(session.id);
     setEvents([]);
+    const { projects: pList } = await api.listProjects();
+    setProjects(pList);
   };
 
   const handleChangeWorkspace = async () => {
-    if (!activeSession) return;
-    let nextPath: string | null = null;
-    if (window.hivemindDesktop?.pickFolder) {
-      nextPath = await window.hivemindDesktop.pickFolder();
-    } else {
-      nextPath = window.prompt("Workspace directory path:", activeSession.workspacePath);
-    }
-    if (nextPath && nextPath.trim()) {
-      const { session } = await api.updateWorkspace(activeSession.id, nextPath.trim());
-      setSessions((prev) => prev.map((s) => (s.id === session.id ? session : s)));
-      const [{ skills: sks }, { worktrees: wts }] = await Promise.all([
-        api.listSkills(session.id),
-        api.listWorktrees(session.id).catch(() => ({ worktrees: [] })),
-      ]);
-      setSkills(sks);
-      setWorktrees(wts);
-      notify(`Workspace updated: ${session.workspacePath}`);
-    }
+    await handleOpenProject();
   };
 
   const handleCompact = async () => {
@@ -507,7 +570,48 @@ export const App: React.FC = () => {
         <aside className="sidebar">
           <div className="sidebar-section">
             <div className="section-header">
-              <span>Sessions</span>
+              <span>Projects ({projects.length})</span>
+              <button className="btn btn-sm" onClick={handleOpenProject} title="Open a project folder">
+                <Plus size={11} /> Open
+              </button>
+            </div>
+            {projects.map((p) => (
+              <div
+                key={p.id}
+                className={`session-item ${p.id === activeProjectId ? "active" : ""}`}
+                onClick={() => void handleSelectProject(p)}
+                title={p.path}
+              >
+                <div style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
+                  <FolderOpen size={12} color={p.id === activeProjectId ? "#38bdf8" : "#64748b"} />
+                  <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontWeight: 600 }}>
+                    {p.name}
+                  </span>
+                </div>
+                <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
+                  <span style={{ fontSize: 10, color: "#64748b" }}>{p.sessionCount ?? 0}</span>
+                  {projects.length > 1 && (
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      style={{ padding: "1px 3px", border: "none", background: "transparent" }}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void handleDeleteProject(p.id);
+                      }}
+                      title="Remove project from list"
+                    >
+                      <X size={10} />
+                    </button>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+
+          <div className="sidebar-section">
+            <div className="section-header">
+              <span>Threads</span>
               <button className="btn btn-sm" onClick={handleNewSession}>
                 <Plus size={11} /> New
               </button>
@@ -518,9 +622,12 @@ export const App: React.FC = () => {
                 className={`session-item ${s.id === activeSessionId ? "active" : ""}`}
                 onClick={() => setActiveSessionId(s.id)}
               >
-                <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                  {s.title}
-                </span>
+                <div style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
+                  <MessageSquare size={11} color="#94a3b8" />
+                  <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                    {s.title}
+                  </span>
+                </div>
               </div>
             ))}
           </div>
@@ -637,10 +744,24 @@ export const App: React.FC = () => {
                     </span>
                   </div>
 
-                  {!isAvailable && avail?.installHint && (
-                    <div style={{ fontSize: 10, color: "#64748b", marginTop: 3, wordBreak: "break-all" }}>
-                      {avail.installHint}
-                    </div>
+                  {!isAvailable && agent.driver === "cli" && ["claude", "codex", "gemini", "qwen"].includes(agent.cliPreset ?? "") ? (
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-cyan"
+                      style={{ marginTop: 6, width: "100%", justifyContent: "center" }}
+                      disabled={installingAgentId !== null}
+                      onClick={() => void handleInstallAgentCli(agent)}
+                    >
+                      <Download size={11} />
+                      <span>{installingAgentId === agent.id ? "Installing CLI..." : "Install CLI"}</span>
+                    </button>
+                  ) : (
+                    !isAvailable &&
+                    avail?.installHint && (
+                      <div style={{ fontSize: 10, color: "#64748b", marginTop: 3, wordBreak: "break-all" }}>
+                        {avail.installHint}
+                      </div>
+                    )
                   )}
 
                   {isAvailable && pct !== undefined && (

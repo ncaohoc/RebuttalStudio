@@ -7,6 +7,13 @@ import type { AgentAvailability, AgentConfig, CliPreset, McpServerStatus } from 
 
 const execFileAsync = promisify(execFile);
 
+const INSTALL_PACKAGES: Record<string, string> = {
+  claude: "@anthropic-ai/claude-code",
+  codex: "@openai/codex",
+  gemini: "@google/gemini-cli",
+  qwen: "@qwen-code/qwen-code",
+};
+
 const INSTALL_HINTS: Record<string, string> = {
   claude: "npm install -g @anthropic-ai/claude-code",
   codex: "npm install -g @openai/codex",
@@ -14,6 +21,30 @@ const INSTALL_HINTS: Record<string, string> = {
   qwen: "npm install -g @qwen-code/qwen-code",
   agy: "Install Antigravity CLI (agy) and add to PATH",
 };
+
+export async function installCliForAgent(agent: AgentConfig): Promise<{ ok: boolean; output: string }> {
+  const pkg = agent.cliPreset ? INSTALL_PACKAGES[agent.cliPreset] : undefined;
+  if (!pkg) {
+    return {
+      ok: false,
+      output: `Auto-install is not supported for preset "${agent.cliPreset ?? agent.name}". Install it manually and click Scan.`,
+    };
+  }
+  const npmBin = process.platform === "win32" ? "npm.cmd" : "npm";
+  try {
+    const { stdout, stderr } = await execFileAsync(npmBin, ["install", "-g", pkg], {
+      timeout: 180_000,
+      maxBuffer: 4 * 1024 * 1024,
+    });
+    return { ok: true, output: [stdout, stderr].filter(Boolean).join("\n").trim() || `Installed ${pkg}` };
+  } catch (err: unknown) {
+    const e = err as { stdout?: string; stderr?: string; message?: string };
+    return {
+      ok: false,
+      output: `Failed to install ${pkg}: ${e.message ?? String(err)}\n${e.stderr ?? ""}`.trim(),
+    };
+  }
+}
 
 function candidateBinNames(cmd: string): string[] {
   if (process.platform === "win32") {
@@ -51,46 +82,7 @@ function searchCommonBinDirs(cmd: string): string | null {
   return null;
 }
 
-function searchIdeExtensionBinary(preset?: CliPreset): string | null {
-  if (preset !== "claude" && preset !== "codex") return null;
-  const home = os.homedir();
-  const extRoots = [
-    path.join(home, ".vscode", "extensions"),
-    path.join(home, ".cursor", "extensions"),
-    path.join(home, ".antigravity", "extensions"),
-  ];
-
-  const binName = process.platform === "win32" ? `${preset}.exe` : preset;
-  const prefix = preset === "claude" ? "anthropic.claude-code-" : "openai.chatgpt-";
-
-  for (const root of extRoots) {
-    if (!fs.existsSync(root)) continue;
-    let entries: string[];
-    try {
-      entries = fs
-        .readdirSync(root)
-        .filter((e) => e.toLowerCase().startsWith(prefix))
-        .sort()
-        .reverse(); // newest version first
-    } catch {
-      continue;
-    }
-
-    for (const dirName of entries) {
-      const candidates = [
-        path.join(root, dirName, "resources", "native-binary", binName),
-        path.join(root, dirName, "bin", "windows-x86_64", binName),
-        path.join(root, dirName, "bin", binName),
-      ];
-      for (const c of candidates) {
-        if (fs.existsSync(c)) return c;
-      }
-    }
-  }
-  return null;
-}
-
-export async function resolveCliExecutable(command: string, preset?: CliPreset): Promise<string | null> {
+export async function resolveCliExecutable(command: string, _preset?: CliPreset): Promise<string | null> {
   const cmd = command.trim().split(/\s+/)[0];
   if (!cmd) return null;
 
@@ -109,18 +101,11 @@ export async function resolveCliExecutable(command: string, preset?: CliPreset):
       .find(Boolean);
     if (firstLine) return firstLine;
   } catch {
-    // fall through to well-known directories
+    // fall through to standard user bin directories
   }
 
-  // 3. Common user bin directories
-  const fromCommon = searchCommonBinDirs(cmd);
-  if (fromCommon) return fromCommon;
-
-  // 4. Bundled IDE extension binaries (VS Code / Cursor / Antigravity)
-  const fromExt = searchIdeExtensionBinary(preset);
-  if (fromExt) return fromExt;
-
-  return null;
+  // 3. Standard user CLI bin directories (~/.local/bin, %APPDATA%\npm, pnpm, agy, etc.)
+  return searchCommonBinDirs(cmd);
 }
 
 function isLocalBaseUrl(baseUrl?: string): boolean {

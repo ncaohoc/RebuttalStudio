@@ -10,6 +10,7 @@ import type {
   FileLockInfo,
   McpServerConfig,
   McpServerStatus,
+  ProjectInfo,
   SendMessageRequest,
   SessionInfo,
   SkillSummary,
@@ -42,11 +43,24 @@ async function jsonFetch<T>(url: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
-  listSessions: () => jsonFetch<{ sessions: SessionInfo[] }>("/api/sessions"),
-  createSession: (title: string, workspacePath: string) =>
+  listProjects: () => jsonFetch<{ projects: ProjectInfo[] }>("/api/projects"),
+  openProject: (path: string, name?: string) =>
+    jsonFetch<{ project: ProjectInfo }>("/api/projects", {
+      method: "POST",
+      body: JSON.stringify({ path, name }),
+    }),
+  deleteProject: (projectId: string) =>
+    jsonFetch<{ ok: boolean }>(`/api/projects/${encodeURIComponent(projectId)}`, {
+      method: "DELETE",
+    }),
+  listSessions: (projectId?: string) =>
+    jsonFetch<{ sessions: SessionInfo[] }>(
+      `/api/sessions${projectId ? `?projectId=${encodeURIComponent(projectId)}` : ""}`
+    ),
+  createSession: (title: string, workspacePath: string, projectId?: string) =>
     jsonFetch<{ session: SessionInfo }>("/api/sessions", {
       method: "POST",
-      body: JSON.stringify({ title, workspacePath }),
+      body: JSON.stringify({ title, workspacePath, projectId }),
     }),
   updateWorkspace: (sessionId: string, workspacePath: string) =>
     jsonFetch<{ session: SessionInfo }>(`/api/sessions/${sessionId}/workspace`, {
@@ -86,6 +100,19 @@ export const api = {
       method: "POST",
       body: JSON.stringify({}),
     }),
+  installAgentCli: (agentId: string, sessionId?: string) =>
+    jsonFetch<{
+      ok: boolean;
+      output: string;
+      agents: AgentConfig[];
+      availability: AgentAvailability[];
+      summaries: AgentUsageSummary[];
+    }>(
+      `/api/agents/${encodeURIComponent(agentId)}/install-cli${
+        sessionId ? `?sessionId=${encodeURIComponent(sessionId)}` : ""
+      }`,
+      { method: "POST", body: JSON.stringify({}) }
+    ),
   upsertAgent: (agent: AgentConfig) =>
     jsonFetch<{ agent: AgentConfig; availability: AgentAvailability }>("/api/agents", {
       method: "PUT",
