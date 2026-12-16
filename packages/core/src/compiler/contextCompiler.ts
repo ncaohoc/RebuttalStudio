@@ -197,6 +197,7 @@ export function compileDeltaForCliAgent(params: {
   projectRoles?: ProjectAgentRole[];
   readOnly?: boolean;
   gitNote?: string; // What this run may do with Git
+  askNote?: string; // How this run may ask the user something
 }): CompiledCliDelta {
   const allVisible = filterVisibleEvents(params.events, params.agent.id, params.snapshotSeqId);
 
@@ -259,6 +260,7 @@ export function compileDeltaForCliAgent(params: {
   }
 
   if (params.gitNote) sections.push(params.gitNote);
+  if (params.askNote) sections.push(params.askNote);
 
   if (params.managerWorkers && params.managerWorkers.length > 0) {
     sections.push(buildManagerDelegationAppendix(params.managerWorkers, params.projectRoles));

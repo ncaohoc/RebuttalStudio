@@ -4,6 +4,7 @@ import type { AttachmentInfo, CanonicalEvent, DebateTurn } from "@hivemind/share
 import { api } from "../api";
 import { Avatar } from "./Avatar";
 import { MarkdownView } from "./MarkdownView";
+import { QuestionCard } from "./QuestionCard";
 
 interface Props {
   event: CanonicalEvent;
@@ -11,6 +12,8 @@ interface Props {
   continued: boolean; // follows another message by the same sender
   onToggleVisibility: () => void;
   onOpenFile: (file: AttachmentInfo) => void;
+  answered: boolean; // the user already replied to its questions
+  onAnswer: (content: string) => Promise<void>;
 }
 
 const MAX_CHIPS = 4;
@@ -88,7 +91,15 @@ const FileStrip: React.FC<{
 };
 
 /** One entry of the group chat: the user's messages sit on the right, agents on the left. */
-export const EventCard: React.FC<Props> = ({ event, agentColor, continued, onToggleVisibility, onOpenFile }) => {
+export const EventCard: React.FC<Props> = ({
+  event,
+  agentColor,
+  continued,
+  onToggleVisibility,
+  onOpenFile,
+  answered,
+  onAnswer,
+}) => {
   if (event.actorId === "system") {
     return (
       <div className={`chat-note ${event.content.startsWith("⚠") ? "warning" : ""}`}>
@@ -113,6 +124,9 @@ export const EventCard: React.FC<Props> = ({ event, agentColor, continued, onTog
   const usage = event.metadata?.usage;
   const attachments = event.metadata?.attachments ?? [];
   const outputFiles = event.metadata?.outputFiles ?? [];
+  const questions = event.metadata?.questions ?? [];
+  // A reply without text of its own repeats the questions, which the form already shows
+  const onlyQuestions = questions.length > 0 && event.content === questions.map((q) => q.question).join("\n");
 
   return (
     <article className={`chat-message ${isUser ? "user" : ""} ${continued ? "continued" : ""}`}>
@@ -150,16 +164,21 @@ export const EventCard: React.FC<Props> = ({ event, agentColor, continued, onTog
             </button>
           </div>
         </header>
-        <div className={`chat-bubble ${isPrivate ? "private" : ""}`}>
-          {attachments.length > 0 && (
-            <FileStrip files={attachments} sessionId={event.sessionId} onOpenFile={onOpenFile} fromUser />
-          )}
-          <MarkdownView
-            content={event.content}
-            findFile={(href) => findFile(outputFiles, href)}
-            onOpenFile={onOpenFile}
-          />
-        </div>
+        {!onlyQuestions && (
+          <div className={`chat-bubble ${isPrivate ? "private" : ""}`}>
+            {attachments.length > 0 && (
+              <FileStrip files={attachments} sessionId={event.sessionId} onOpenFile={onOpenFile} fromUser />
+            )}
+            <MarkdownView
+              content={event.content}
+              findFile={(href) => findFile(outputFiles, href)}
+              onOpenFile={onOpenFile}
+            />
+          </div>
+        )}
+        {questions.length > 0 && (
+          <QuestionCard agentName={event.actorName} questions={questions} answered={answered} onAnswer={onAnswer} />
+        )}
         {outputFiles.length > 0 && (
           <FileStrip files={outputFiles} sessionId={event.sessionId} onOpenFile={onOpenFile} />
         )}

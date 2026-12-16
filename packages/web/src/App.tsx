@@ -211,6 +211,11 @@ export const App: React.FC = () => {
     [sessions, chatChitSessions, activeSessionId]
   );
 
+  const answeredSeqIds = useMemo(
+    () => new Set(events.map((e) => e.metadata?.answersSeqId).filter((id) => id !== undefined)),
+    [events]
+  );
+
   const readyAgents = useMemo(
     () => agents.filter((a) => a.enabled && availabilityMap[a.id]?.available),
     [agents, availabilityMap]
@@ -482,6 +487,21 @@ export const App: React.FC = () => {
       setAttachments([]);
     } catch (err: unknown) {
       notify(`Send failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  };
+
+  const handleAnswer = async (asked: CanonicalEvent, content: string) => {
+    try {
+      await api.sendMessage({
+        sessionId: asked.sessionId,
+        content,
+        visibility: asked.visibility,
+        targetAgentIds: [asked.actorId],
+        transport,
+        answersSeqId: asked.seqId,
+      });
+    } catch (err: unknown) {
+      notify(`Answer not sent: ${err instanceof Error ? err.message : String(err)}`);
     }
   };
 
@@ -1327,6 +1347,8 @@ export const App: React.FC = () => {
                   void api.setEventVisibility(ev.seqId, ev.visibility === "private" ? "shared" : "private")
                 }
                 onOpenFile={setOpenFile}
+                answered={answeredSeqIds.has(ev.seqId)}
+                onAnswer={(content) => handleAnswer(ev, content)}
               />
             ))}
 

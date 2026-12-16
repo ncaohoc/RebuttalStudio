@@ -39,8 +39,16 @@ export interface CanonicalEvent {
     attachments?: AttachmentInfo[];
     outputFiles?: AttachmentInfo[]; // Files the agent changed or linked to, previewable next to its reply
     debate?: DebateTurn; // Set on messages that belong to a debate
+    questions?: AgentQuestion[]; // Asked at the end of an agent's reply, shown as a form
+    answersSeqId?: number; // On a user message: the reply whose questions it answers
     isolatedRun?: boolean; // Delegated task that ran outside the agent's own CLI conversation
   };
+}
+
+export interface AgentQuestion {
+  question: string;
+  options: Array<{ label: string; description?: string }>;
+  multiSelect: boolean;
 }
 
 export interface DebateTurn {
@@ -303,6 +311,7 @@ export interface SendMessageRequest {
   debateRounds?: number; // Rebuttal rounds (1-3) when several agents are called; 0 or absent: no debate
   transport?: DispatchTransport;
   attachments?: AttachmentInfo[];
+  answersSeqId?: number; // Answers the questions of this reply; set targetAgentIds to its author
 }
 
 export interface ImportExternalReplyRequest {

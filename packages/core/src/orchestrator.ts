@@ -50,6 +50,7 @@ import {
 import { runApiAgent } from "./drivers/apiDriver.js";
 import { enforcesReadOnly, runCliAgent } from "./drivers/cliDriver.js";
 import { describeGitPermission, effectiveGitPermission } from "./drivers/gitPermissions.js";
+import { ASK_USER_INSTRUCTIONS, extractQuestions } from "./questions.js";
 import { getGitStatus, listPullRequests, syncWithRemote } from "./workspace/gitStatus.js";
 import { runMcpAgent } from "./drivers/mcpDriver.js";
 import type { DriverResult } from "./drivers/types.js";
@@ -695,6 +696,9 @@ export class HiveOrchestrator extends EventEmitter {
       req.scopesByAgent,
       projectManagerId
     );
+    if (req.answersSeqId && targets.length === 0) {
+      throw new Error("The agent that asked is no longer available. Enable it in the Agent Roster, then answer again.");
+    }
     const visibility: EventVisibility = req.visibility ?? "shared";
 
     const userEvent = this.store.appendEvent({
@@ -705,7 +709,10 @@ export class HiveOrchestrator extends EventEmitter {
       content: req.content,
       visibility,
       targetAgentId: visibility === "private" && targets.length === 1 ? targets[0].agent.id : undefined,
-      metadata: req.attachments?.length ? { attachments: req.attachments } : undefined,
+      metadata:
+        req.attachments?.length || req.answersSeqId
+          ? { attachments: req.attachments?.length ? req.attachments : undefined, answersSeqId: req.answersSeqId }
+          : undefined,
     });
     this.broadcast({ type: "event_created", event: userEvent });
 
@@ -1004,6 +1011,8 @@ export class HiveOrchestrator extends EventEmitter {
       const effectiveDriver = this.resolveDriver(agent, transport);
       const readOnly =
         Boolean(debate) || (effectiveDriver !== "api" && this.approvalGate.getPolicy() === "ask");
+      // Delegated workers report to the manager, and a debate turn must not wait for the user
+      const askNote = debate || isolatedRun ? undefined : ASK_USER_INSTRUCTIONS;
       const gitPermission = debate ? "view" : this.gitPermission;
       const gitAllowed =
         effectiveDriver === "cli" && effectiveGitPermission(agent, gitPermission, readOnly) !== "view";
@@ -1078,6 +1087,7 @@ export class HiveOrchestrator extends EventEmitter {
                 if (managerWorkers && managerWorkers.length > 0) {
                   compiled.systemPrompt += `\n\n${buildManagerDelegationAppendix(managerWorkers, projectRoles)}`;
                 }
+                if (askNote) compiled.systemPrompt += `\n\n${askNote}`;
                 return compiled;
               })(),
               workspacePath: executionPath,
@@ -1106,6 +1116,7 @@ export class HiveOrchestrator extends EventEmitter {
                 projectRoles,
                 includeSnapshotEvent,
                 readOnly: readOnly && !debate, // debate prompts state their own read-only rule
+                askNote,
               });
               return runMcpAgent({
                 agent: effectiveAgent,
@@ -1130,6 +1141,7 @@ export class HiveOrchestrator extends EventEmitter {
                 projectRoles,
                 includeSnapshotEvent,
                 readOnly: readOnly && !debate, // debate prompts state their own read-only rule
+                askNote,
                 gitNote: debate ? undefined : describeGitPermission(agent, gitPermission, readOnly),
               });
               return runCliAgent({
@@ -1176,15 +1188,18 @@ export class HiveOrchestrator extends EventEmitter {
         });
       }
 
+      const reply = askNote ? extractQuestions(result.text) : { text: result.text, questions: [] };
       const agentEvent = this.store.appendEvent({
         sessionId: session.id,
         actorId: agent.id,
         actorName: agent.name,
         type: "agent_message",
-        content: result.text,
+        // Never empty, so other agents and the history still show what was asked
+        content: reply.text || reply.questions.map((q) => q.question).join("\n"),
         visibility,
         targetAgentId: visibility === "private" ? agent.id : undefined,
         metadata: {
+          questions: reply.questions.length > 0 ? reply.questions : undefined,
           filesChanged,
           outputFiles: outputFiles.length > 0 ? outputFiles : undefined,
           scopeGlobs: scopes,

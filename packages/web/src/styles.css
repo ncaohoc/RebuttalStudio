@@ -1243,3 +1243,88 @@ button.file-chip:hover {
   max-width: 280px;
   margin: 4px 2px 0;
 }
+
+/* --- Questions from agents --- */
+.question-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+  width: 460px;
+  max-width: 100%;
+  padding: 12px 14px;
+  background: var(--bg-1);
+  border: 1px solid var(--amber);
+  border-radius: 12px;
+}
+
+.question-card.answered {
+  gap: 4px;
+  width: auto;
+  padding: 8px 12px;
+  border-color: var(--border);
+  color: var(--text-2);
+}
+
+.question-card fieldset {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: none;
+}
+
+.question-title {
+  padding: 0 0 2px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.question-title svg {
+  margin-right: 4px;
+  vertical-align: -2px;
+  color: var(--amber);
+}
+
+.answered .question-title svg {
+  color: var(--emerald);
+}
+
+.question-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 7px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.question-option:hover {
+  background: var(--bg-2);
+}
+
+.question-option.checked {
+  border-color: var(--amber);
+  background: rgba(245, 158, 11, 0.1);
+}
+
+.question-option > input {
+  margin: 2px 0 0;
+  accent-color: var(--amber);
+}
+
+.question-option > span {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.question-card fieldset > .input {
+  flex: none;
+  width: 100%;
+}

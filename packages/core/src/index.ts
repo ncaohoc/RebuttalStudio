@@ -19,4 +19,5 @@ export * from "./drivers/apiDriver.js";
 export * from "./drivers/cliDriver.js";
 export * from "./drivers/gitPermissions.js";
 export * from "./drivers/mcpDriver.js";
+export * from "./questions.js";
 export * from "./orchestrator.js";

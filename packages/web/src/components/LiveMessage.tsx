@@ -30,6 +30,7 @@ function formatElapsed(ms: number): string {
 
 /** An agent that is still running, shown as a participant typing in the group chat. */
 export const LiveMessage: React.FC<Props> = ({ lane, agentColor, waitingForApproval, onDismiss }) => {
+  const text = lane.text.split("```hivemind-ask")[0].trim(); // shown as a form once the reply is complete
   const [now, setNow] = useState(Date.now());
   useEffect(() => {
     if (lane.error) return;
@@ -49,9 +50,9 @@ export const LiveMessage: React.FC<Props> = ({ lane, agentColor, waitingForAppro
             </button>
           )}
         </header>
-        {lane.text && (
+        {text && (
           <div className="chat-bubble">
-            <MarkdownView content={lane.text} />
+            <MarkdownView content={text} />
           </div>
         )}
         {lane.error ? (

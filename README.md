@@ -19,6 +19,7 @@
 - **Built-in terminal.** Open a shell in the project folder next to the chat. It keeps running while the panel is hidden, and stops when you quit the app.
 - **Manager and roles.** Choose a Manager that delegates work, and set a role, model and effort for each agent, or let the Manager choose.
 - **Usage and quotas.** Tokens, cost and rolling 5-hour and weekly limits per agent.
+- **Agents can ask you.** When an agent needs your decision, its reply ends with a form: pick an option or type your own answer. The answer goes back to that agent, which then continues. Agents do not ask during debates or delegated tasks.
 - **Gemini Web panel.** `gemini.google.com` inside the app with your own login. Send context to it and import replies as shared or private.
 - **Skills and MCP.** Finds `SKILL.md` files in `.hivemind/skills`, `~/.hivemind/skills`, `~/.claude/skills` and `~/.gemini/config/skills`, and offers shared MCP tools to API agents.
 
