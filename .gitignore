@@ -3,6 +3,7 @@ dist/
 *.db
 *.db-wal
 *.db-shm
+.rebuttal/
 .hivemind/
 .env
 .env.local

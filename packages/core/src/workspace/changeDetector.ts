@@ -16,7 +16,7 @@ export async function takeWorkspaceSnapshot(cwd: string): Promise<WorkspaceSnaps
     const dirty = new Map<string, string>();
     for (const entry of status.split("\0").filter(Boolean)) {
       const rel = entry.slice(3 + prefix.length);
-      if (rel.startsWith(".hivemind/worktrees/")) continue;
+      if (/^\.(rebuttal|hivemind)\/worktrees\//.test(rel)) continue;
       const stat = fs.statSync(path.join(cwd, rel), { throwIfNoEntry: false });
       dirty.set(rel, stat ? `${stat.size}:${stat.mtimeMs}` : "deleted");
     }

@@ -3,6 +3,8 @@ import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import {
+  EventStore,
+  createWorktree,
   getGitStatus,
   gitCommandPatterns,
   listChangedSince,
@@ -151,4 +153,27 @@ test("command patterns refuse forcing, deleting and chaining other commands", ()
     "gh pr merge 1",
   ]) assert.equal(runs(cmd), false, cmd);
   assert.equal(gitCommandPatterns("sync").allow.some((p) => new RegExp(p).test("git push")), false);
+});
+
+test("the chat log and agent worktrees stay out of Git; skills can still be committed", async (t) => {
+  const dir = makeTempDir(t);
+  const repo = path.join(dir, "repo");
+  fs.mkdirSync(repo);
+  initRepo(repo, { "a.txt": "a" });
+  const store = new EventStore(path.join(dir, "t.db"));
+  const session = store.createSession("s", repo);
+  store.appendEvent({
+    sessionId: session.id, actorId: "user", actorName: "You", type: "user_message", content: "secret", visibility: "shared",
+  });
+  store.close();
+  await createWorktree(repo, "claude");
+  assert.match(fs.readFileSync(path.join(repo, ".rebuttal", "thread.md"), "utf8"), /secret/);
+  assert.equal((await getGitStatus(repo)).untracked, 0);
+  git(repo, "add", "-A");
+  assert.equal(git(repo, "diff", "--cached", "--name-only").toString().trim(), "");
+
+  const skill = path.join(repo, ".rebuttal", "skills", "x");
+  fs.mkdirSync(skill, { recursive: true });
+  fs.writeFileSync(path.join(skill, "SKILL.md"), "x");
+  assert.equal((await getGitStatus(repo)).untracked, 1);
 });

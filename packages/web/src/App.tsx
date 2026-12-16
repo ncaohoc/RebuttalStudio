@@ -246,7 +246,7 @@ export const App: React.FC = () => {
       // Separate dedicated Chat-Chit bucket from Cook coding projects
       let chatProj = pList.find((p) => p.name === CHAT_CHIT_PROJECT_NAME) ?? null;
       if (!chatProj) {
-        const createdChat = await api.openProject(".hivemind-chat-chit", CHAT_CHIT_PROJECT_NAME);
+        const createdChat = await api.openProject(".rebuttal-chat-chit", CHAT_CHIT_PROJECT_NAME);
         chatProj = createdChat.project;
       }
       setChatChitProjectId(chatProj.id);
@@ -1202,7 +1202,7 @@ export const App: React.FC = () => {
                 <summary>Skills ({skills.length})</summary>
                 {skills.length === 0 ? (
                   <div className="muted">
-                    Place <code>SKILL.md</code> in <code>.hivemind/skills</code> or <code>~/.claude/skills</code>
+                    Place <code>SKILL.md</code> in <code>.rebuttal/skills</code> or <code>~/.claude/skills</code>
                   </div>
                 ) : (
                   skills.map((s) => (
@@ -1949,7 +1949,7 @@ export const App: React.FC = () => {
 
                   {mcpServers.length === 0 ? (
                     <div style={{ fontSize: 11, color: "var(--text-2)" }}>
-                      No MCP servers configured. Add one above or place <code>.hivemind/mcp.json</code> in your
+                      No MCP servers configured. Add one above or place <code>.rebuttal/mcp.json</code> in your
                       workspace.
                     </div>
                   ) : (

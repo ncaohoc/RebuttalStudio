@@ -1,6 +1,5 @@
 import { DatabaseSync } from "node:sqlite";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import crypto from "node:crypto";
 import type {
@@ -15,6 +14,7 @@ import type {
   SessionInfo,
   UsageSample,
 } from "@hivemind/shared";
+import { ensureWorkspaceDir, movedChatDir, studioDataDir } from "../workspace/appDirs.js";
 
 export interface UsageRow {
   id: number;
@@ -149,6 +149,19 @@ export class EventStore {
       // column already exists
     }
 
+    const moved = movedChatDir();
+    if (moved) {
+      // Claude finds a conversation to resume by its folder, so these start again from the shared history
+      this.db
+        .prepare(
+          `UPDATE agent_cursors SET cli_session_id = NULL
+           WHERE session_id IN (SELECT id FROM sessions WHERE workspace_path = ?)`
+        )
+        .run(moved.from);
+      this.db.prepare(`UPDATE sessions SET workspace_path = ? WHERE workspace_path = ?`).run(moved.to, moved.from);
+      this.db.prepare(`UPDATE OR IGNORE projects SET path = ? WHERE path = ?`).run(moved.to, moved.from);
+    }
+
     // Backfill projects for any legacy sessions without project_id
     const legacy = this.db
       .prepare(`SELECT id, workspace_path FROM sessions WHERE project_id IS NULL`)
@@ -163,7 +176,7 @@ export class EventStore {
   createOrGetProject(workspacePath: string, customName?: string): ProjectInfo {
     const isChatChit = customName === "__chat_chit__";
     const normalized = isChatChit
-      ? path.join(os.homedir(), ".hivemind-studio", "chat-chit")
+      ? path.join(studioDataDir(), "chat-chit")
       : path.resolve(workspacePath || ".");
     if (isChatChit) {
       fs.mkdirSync(normalized, { recursive: true });
@@ -689,13 +702,12 @@ export class EventStore {
     };
   }
 
-  // --- Human-readable Blackboard projection (.hivemind/thread.md) ---
+  // --- Human-readable Blackboard projection (.rebuttal/thread.md) ---
   private projectToWorkspaceFile(sessionId: string): void {
     try {
       const session = this.getSession(sessionId);
       if (!session || !session.workspacePath || !fs.existsSync(session.workspacePath)) return;
-      const dir = path.join(session.workspacePath, ".hivemind");
-      fs.mkdirSync(dir, { recursive: true });
+      const dir = ensureWorkspaceDir(session.workspacePath);
       const events = this.listEvents(sessionId).filter((e) => e.visibility === "shared");
       const lines: string[] = [
         `# RebuttalStudio Shared Thread — ${session.title}`,

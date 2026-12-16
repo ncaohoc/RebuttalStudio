@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import type { WorktreeInfo } from "@hivemind/shared";
+import { LEGACY_WORKSPACE_DIR, WORKSPACE_DIR, ensureWorkspaceDir } from "./appDirs.js";
 
 const execFileAsync = promisify(execFile);
 const SNAPSHOT_MESSAGE = "hivemind: uncommitted changes when the agent started";
@@ -89,7 +90,8 @@ async function snapshotUncommitted(workspacePath: string): Promise<string> {
   try {
     const realIndex = (await runGit(workspacePath, ["rev-parse", "--git-path", "index"])).trim();
     fs.copyFileSync(path.resolve(workspacePath, realIndex), index);
-    await runGit(workspacePath, ["add", "-A", "--", ":/", ":(exclude).hivemind"], env);
+    const ownDirs = [WORKSPACE_DIR, LEGACY_WORKSPACE_DIR].map((d) => `:(exclude)${d}`);
+    await runGit(workspacePath, ["add", "-A", "--", ":/", ...ownDirs], env);
     const tree = (await runGit(workspacePath, ["write-tree"], env)).trim();
     const headTree = (await runGit(workspacePath, ["rev-parse", "HEAD^{tree}"])).trim();
     if (tree === headTree) return "HEAD";
@@ -108,7 +110,7 @@ export async function createWorktree(workspacePath: string, name: string): Promi
   const safeName = name.toLowerCase().replace(/[^a-z0-9_-]/g, "-").slice(0, 32) || "agent";
   const suffix = Date.now().toString(36).slice(-4);
   const branch = `hivemind/${safeName}-${suffix}`;
-  const wtRoot = path.join(workspacePath, ".hivemind", "worktrees");
+  const wtRoot = path.join(ensureWorkspaceDir(workspacePath), "worktrees");
   fs.mkdirSync(wtRoot, { recursive: true });
   const wtPath = path.join(wtRoot, `${safeName}-${suffix}`);
 

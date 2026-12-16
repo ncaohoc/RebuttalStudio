@@ -21,7 +21,7 @@
 - **Usage and quotas.** Tokens, cost and rolling 5-hour and weekly limits per agent.
 - **Agents can ask you.** When an agent needs your decision, its reply ends with a form: pick an option or type your own answer. The answer goes back to that agent, which then continues. Agents do not ask during debates or delegated tasks.
 - **Gemini Web panel.** `gemini.google.com` inside the app with your own login. Send context to it and import replies as shared or private.
-- **Skills and MCP.** Finds `SKILL.md` files in `.hivemind/skills`, `~/.hivemind/skills`, `~/.claude/skills` and `~/.gemini/config/skills`, and offers shared MCP tools to API agents.
+- **Skills and MCP.** Finds `SKILL.md` files in `.rebuttal/skills`, `~/.rebuttal/skills`, `~/.claude/skills` and `~/.gemini/config/skills`, and offers shared MCP tools to API agents.
 
 ## What agents may change
 
@@ -63,7 +63,7 @@ npm run package:win
 
 The result is `packages/desktop/release/RebuttalStudio-Setup-<version>.exe`. It installs for the current user, and the installed app needs neither Node.js nor a command line. The installer is not code-signed, so Windows SmartScreen may show a warning: choose **More info**, then **Run anyway**.
 
-The agents themselves (Claude Code, Antigravity, Codex...) must be installed and signed in separately. The studio detects the ones you have. Your conversations are stored in `~/.hivemind-studio`: the app was called HiveMindStudio before, and its data folders (also `.hivemind` in projects) keep that name so nothing is lost.
+The agents themselves (Claude Code, Antigravity, Codex...) must be installed and signed in separately. The studio detects the ones you have. Your conversations are stored in `~/.rebuttal-studio`. The app was called HiveMindStudio before: it renames the old `~/.hivemind-studio` folder the first time it starts, and still reads skills and `mcp.json` from `.hivemind` folders.
 
 ## Run from source
 

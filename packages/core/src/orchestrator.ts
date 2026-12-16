@@ -260,7 +260,7 @@ export class HiveOrchestrator extends EventEmitter {
   }
 
   openProject(workspacePath: string, name?: string): ProjectInfo {
-    // Fix P0 #7: Do NOT auto-spawn untrusted workspace .hivemind/mcp.json on open.
+    // Fix P0 #7: Do NOT auto-spawn untrusted workspace .rebuttal/mcp.json on open.
     // Users explicitly click "Sync" in the MCP tab when they trust the workspace.
     return this.store.createOrGetProject(workspacePath, name);
   }

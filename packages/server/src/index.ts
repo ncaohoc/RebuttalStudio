@@ -1,11 +1,10 @@
-import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";
 import Fastify from "fastify";
 import cors from "@fastify/cors";
 import websocket from "@fastify/websocket";
 import fastifyStatic from "@fastify/static";
-import { HiveOrchestrator, isPathInside, isPreviewable } from "@hivemind/core";
+import { HiveOrchestrator, isPathInside, isPreviewable, migrateStudioDataDir, studioDataDir } from "@hivemind/core";
 import type {
   AgentConfig,
   ApprovalPolicy,
@@ -50,7 +49,7 @@ function resolvePreviewFile(workspacePath: string, requested: string): string | 
   const root = path.resolve(workspacePath);
   const candidates = [path.resolve(root, requested.replace(/^[/\\]+/, "")), path.resolve(requested)];
   // Once a worktree is merged and removed, its files live on in the workspace
-  const fromWorktree = requested.match(/[/\\]\.hivemind[/\\]worktrees[/\\][^/\\]+[/\\](.+)$/);
+  const fromWorktree = requested.match(/[/\\]\.(?:rebuttal|hivemind)[/\\]worktrees[/\\][^/\\]+[/\\](.+)$/);
   if (fromWorktree) candidates.push(path.resolve(root, fromWorktree[1]));
   return candidates.find((c) => fs.existsSync(c) && isPreviewable(root, c)) ?? null;
 }
@@ -58,10 +57,9 @@ function resolvePreviewFile(workspacePath: string, requested: string): string | 
 export async function startHiveServer(options: StartServerOptions = {}) {
   const port = options.port ?? Number(process.env.HIVEMIND_PORT ?? 4317);
   const host = options.host ?? "127.0.0.1";
-  const dbPath =
-    options.dbPath ??
-    process.env.HIVEMIND_DB_PATH ??
-    path.join(os.homedir(), ".hivemind-studio", "hivemind.db");
+  const customDbPath = options.dbPath ?? process.env.HIVEMIND_DB_PATH;
+  if (!customDbPath) migrateStudioDataDir();
+  const dbPath = customDbPath ?? path.join(studioDataDir(), "hivemind.db");
 
   const orchestrator = new HiveOrchestrator(dbPath);
   await orchestrator.init();

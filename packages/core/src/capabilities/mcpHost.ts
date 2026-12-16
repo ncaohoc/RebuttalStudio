@@ -1,8 +1,8 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import type { McpServerConfig, McpServerStatus, McpToolInfo } from "@hivemind/shared";
+import { LEGACY_WORKSPACE_DIR, WORKSPACE_DIR, studioDataDir } from "../workspace/appDirs.js";
 
 interface PendingRpc {
   resolve: (value: unknown) => void;
@@ -161,7 +161,7 @@ export class SharedMcpHost {
   private onChange?: (servers: McpServerStatus[]) => void;
 
   constructor(configPath?: string, onChange?: (servers: McpServerStatus[]) => void) {
-    this.configPath = configPath ?? path.join(os.homedir(), ".hivemind-studio", "mcp.json");
+    this.configPath = configPath ?? path.join(studioDataDir(), "mcp.json");
     this.onChange = onChange;
   }
 
@@ -169,7 +169,8 @@ export class SharedMcpHost {
     const configs = new Map<string, McpServerConfig>();
     const paths = [this.configPath];
     if (workspacePath) {
-      paths.push(path.join(workspacePath, ".hivemind", "mcp.json"));
+      // Later files win
+      for (const d of [LEGACY_WORKSPACE_DIR, WORKSPACE_DIR]) paths.push(path.join(workspacePath, d, "mcp.json"));
     }
 
     for (const p of paths) {
