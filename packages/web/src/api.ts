@@ -11,16 +11,20 @@ import type {
   FileLockInfo,
   GitPermission,
   GitStatus,
+  Lineup,
   McpServerConfig,
   McpServerStatus,
-  ProjectAgentRole,
+  ModelOption,
   ProjectInfo,
   PullRequestList,
+  RoomMember,
   SendMessageRequest,
   SessionInfo,
   SkillSummary,
   WorktreeInfo,
 } from "@hivemind/shared";
+
+export type LineupKind = "projects" | "sessions"; // Defaults for new rooms, or one room
 
 export interface HiveMindDesktopBridge {
   isDesktop: true;
@@ -61,34 +65,14 @@ export const api = {
     jsonFetch<{ ok: boolean }>(`/api/projects/${encodeURIComponent(projectId)}`, {
       method: "DELETE",
     }),
-  listProjectRoles: (projectId: string) =>
-    jsonFetch<{ roles: ProjectAgentRole[] }>(`/api/projects/${encodeURIComponent(projectId)}/roles`),
-  upsertProjectRole: (
-    projectId: string,
-    role: { agentId: string; roleFlag: string; model?: string; effort?: "low" | "medium" | "high"; scopes?: string[] }
-  ) =>
-    jsonFetch<{ role: ProjectAgentRole }>(`/api/projects/${encodeURIComponent(projectId)}/roles`, {
+  getLineup: (kind: LineupKind, id: string) => jsonFetch<Lineup>(`/api/${kind}/${encodeURIComponent(id)}/lineup`),
+  saveLineup: (kind: LineupKind, id: string, members: RoomMember[]) =>
+    jsonFetch<Lineup>(`/api/${kind}/${encodeURIComponent(id)}/lineup`, {
       method: "PUT",
-      body: JSON.stringify(role),
+      body: JSON.stringify({ members }),
     }),
-  deleteProjectRole: (projectId: string, agentId: string) =>
-    jsonFetch<{ ok: boolean }>(
-      `/api/projects/${encodeURIComponent(projectId)}/roles/${encodeURIComponent(agentId)}`,
-      { method: "DELETE" }
-    ),
-  setManagerAgent: (agentId: string | null) =>
-    jsonFetch<{ agents: AgentConfig[] }>("/api/agents/manager", {
-      method: "POST",
-      body: JSON.stringify({ agentId }),
-    }),
-  setProjectManager: (projectId: string, agentId: string | null) =>
-    jsonFetch<{ project: ProjectInfo | null; agents: AgentConfig[] }>(
-      `/api/projects/${encodeURIComponent(projectId)}/manager`,
-      {
-        method: "POST",
-        body: JSON.stringify({ agentId }),
-      }
-    ),
+  listModels: (agentId: string) =>
+    jsonFetch<{ models: ModelOption[] }>(`/api/agents/${encodeURIComponent(agentId)}/models`),
   stopAllRuns: () =>
     jsonFetch<{ stopped: number }>("/api/runs/stop", {
       method: "POST",

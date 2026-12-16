@@ -17,10 +17,13 @@ import type {
   EventVisibility,
   FileLockInfo,
   ImportExternalReplyRequest,
+  Lineup,
   McpServerConfig,
   McpServerStatus,
+  ModelOption,
   ProjectAgentRole,
   ProjectInfo,
+  RoomMember,
   SendMessageRequest,
   ServerWsMessage,
   SessionInfo,
@@ -50,6 +53,8 @@ import {
 import { runApiAgent } from "./drivers/apiDriver.js";
 import { enforcesReadOnly, runCliAgent } from "./drivers/cliDriver.js";
 import { describeGitPermission, effectiveGitPermission } from "./drivers/gitPermissions.js";
+import { listModels } from "./drivers/modelCatalog.js";
+import { buildTeamNote, normalizeMembers, toMemberConfig } from "./room.js";
 import { ASK_USER_INSTRUCTIONS, extractQuestions } from "./questions.js";
 import { getGitStatus, listPullRequests, syncWithRemote } from "./workspace/gitStatus.js";
 import { runMcpAgent } from "./drivers/mcpDriver.js";
@@ -150,6 +155,12 @@ export const DEFAULT_AGENTS: AgentConfig[] = [
     quotaWindowHours: 24,
   },
 ];
+
+/** The members of a session that can run now. */
+interface Room {
+  members: AgentConfig[];
+  custom: boolean; // The user set up the roles, models and effort
+}
 
 export class HiveOrchestrator extends EventEmitter {
   public readonly store: EventStore;
@@ -293,6 +304,85 @@ export class HiveOrchestrator extends EventEmitter {
     this.store.deleteProjectRole(projectId, agentId);
   }
 
+  // --- Lineups ---
+  private isReady(agent: AgentConfig): boolean {
+    return agent.enabled && (this.availabilityMap.get(agent.id)?.available ?? false);
+  }
+
+  /** Until someone edits the lineup: one member per ready agent, with its saved project role. */
+  private defaultMembers(projectId?: string): RoomMember[] {
+    const managerId = projectId ? this.store.getProject(projectId)?.managerAgentId : undefined;
+    const roles = projectId ? this.store.listProjectRoles(projectId) : [];
+    return this.store
+      .listAgents()
+      .filter((a) => this.isReady(a))
+      .map((a) => {
+        const saved = roles.find((r) => r.agentId === a.id);
+        return {
+          id: a.id, // Keeps earlier messages and resumed CLI conversations with this member
+          agentId: a.id,
+          name: a.name,
+          handle: a.handle,
+          color: a.color,
+          model: saved?.model || a.model,
+          effort: saved?.effort || a.effort,
+          role: saved?.roleFlag || a.roleFlag,
+          scopes: saved?.scopes,
+          isLead: managerId ? a.id === managerId : Boolean(a.isManager),
+        };
+      });
+  }
+
+  getProjectLineup(projectId: string): Lineup {
+    const saved = this.store.getLineup("projects", projectId);
+    return { members: saved ?? this.defaultMembers(projectId), custom: saved !== null };
+  }
+
+  /** Applies to rooms created from now on; existing rooms keep the members they have. */
+  setProjectLineup(projectId: string, members: unknown): Lineup {
+    if (!this.store.getProject(projectId)) throw new Error("Project not found");
+    const normalized = normalizeMembers(members, this.store.listAgents());
+    const before = this.getProjectLineup(projectId);
+    for (const session of this.store.listSessions(projectId)) {
+      if (before.members.length > 0 && !this.store.getLineup("sessions", session.id)) {
+        this.store.setLineup("sessions", session.id, before.members);
+      }
+    }
+    this.store.setLineup("projects", projectId, normalized);
+    return { members: normalized, custom: true };
+  }
+
+  getSessionLineup(sessionId: string): Lineup {
+    const saved = this.store.getLineup("sessions", sessionId);
+    if (saved) return { members: saved, custom: true };
+    const projectId = this.store.getSession(sessionId)?.projectId;
+    return projectId ? this.getProjectLineup(projectId) : { members: this.defaultMembers(), custom: false };
+  }
+
+  setSessionLineup(sessionId: string, members: unknown): Lineup {
+    if (!this.store.getSession(sessionId)) throw new Error("Session not found");
+    const normalized = normalizeMembers(members, this.store.listAgents());
+    this.store.setLineup("sessions", sessionId, normalized);
+    return { members: normalized, custom: true };
+  }
+
+  private getRoom(sessionId: string): Room {
+    const { members, custom } = this.getSessionLineup(sessionId);
+    const agents = this.store.listAgents();
+    return {
+      custom,
+      members: members.flatMap((m) => {
+        const base = agents.find((a) => a.id === m.agentId);
+        return base && this.isReady(base) ? [toMemberConfig(base, m)] : [];
+      }),
+    };
+  }
+
+  async listAgentModels(agentId: string): Promise<ModelOption[]> {
+    const agent = this.store.listAgents().find((a) => a.id === agentId);
+    return agent ? listModels(agent) : [];
+  }
+
   // --- Sessions ---
   listSessions(projectId?: string): SessionInfo[] {
     return this.store.listSessions(projectId);
@@ -359,21 +449,6 @@ export class HiveOrchestrator extends EventEmitter {
     };
   }
 
-  setManagerAgent(agentId: string | null): AgentConfig[] {
-    for (const a of this.store.listAgents()) {
-      const next = agentId !== null && a.id === agentId && (this.availabilityMap.get(a.id)?.available ?? false);
-      if (Boolean(a.isManager) !== next) {
-        this.store.upsertAgent({
-          ...a,
-          isManager: next,
-          enabled: next ? true : a.enabled,
-          userDisabled: next ? false : a.userDisabled,
-        });
-      }
-    }
-    return this.listPublicAgents();
-  }
-
   stopAllRuns(): number {
     let count = 0;
     for (const [runId, ctrl] of this.activeRuns.entries()) {
@@ -390,12 +465,13 @@ export class HiveOrchestrator extends EventEmitter {
   }
 
   getAgentStates(sessionId?: string): AgentRuntimeState[] {
-    const agents = this.store.listAgents();
-    return agents.map((a) => {
-      const existing = this.runtimeStates.get(a.id);
-      const cursor = sessionId ? this.store.getAgentCursor(sessionId, a.id).lastSeenSeqId : 0;
+    // Room members run under their own ids, next to the installed agents
+    const ids = new Set([...this.store.listAgents().map((a) => a.id), ...this.runtimeStates.keys()]);
+    return Array.from(ids, (agentId) => {
+      const existing = this.runtimeStates.get(agentId);
+      const cursor = sessionId ? this.store.getAgentCursor(sessionId, agentId).lastSeenSeqId : 0;
       return {
-        agentId: a.id,
+        agentId,
         status: existing?.status ?? "idle",
         currentTask: existing?.currentTask,
         activeScopes: existing?.activeScopes,
@@ -470,7 +546,9 @@ export class HiveOrchestrator extends EventEmitter {
 
   previewCompiledContext(sessionId: string, agentId: string): unknown {
     const session = this.store.getSession(sessionId);
-    const agent = this.store.listAgents().find((a) => a.id === agentId);
+    const agent =
+      this.getRoom(sessionId).members.find((a) => a.id === agentId) ??
+      this.store.listAgents().find((a) => a.id === agentId);
     if (!session || !agent) throw new Error("Session or Agent not found");
     const events = this.store.listEvents(sessionId);
     const skills = discoverSkills(session.workspacePath);
@@ -613,15 +691,11 @@ export class HiveOrchestrator extends EventEmitter {
 
   // --- Mention Routing & Parallel Execution ---
   private resolveTargets(
+    readyAgents: AgentConfig[],
     content: string,
     explicitTargetIds?: string[],
-    explicitScopes?: Record<string, string[]>,
-    projectManagerId?: string
+    explicitScopes?: Record<string, string[]>
   ): Array<{ agent: AgentConfig; scopes?: string[] }> {
-    const readyAgents = this.store
-      .listAgents()
-      .filter((a) => a.enabled && (this.availabilityMap.get(a.id)?.available ?? false));
-
     if (explicitTargetIds && explicitTargetIds.length > 0) {
       return explicitTargetIds
         .map((id) => readyAgents.find((a) => a.id === id))
@@ -655,15 +729,9 @@ export class HiveOrchestrator extends EventEmitter {
 
     if (matched.size > 0) return Array.from(matched.values());
 
-    // Per-Project Manager Mode: route ONLY to this project's Manager agent first!
-    if (projectManagerId) {
-      const projManager = readyAgents.find((a) => a.id === projectManagerId);
-      if (projManager) return [{ agent: projManager }];
-    }
-    const fallbackManager = readyAgents.find((a) => a.isManager);
-    if (fallbackManager) return [{ agent: fallbackManager }];
-
-    return readyAgents.length > 0 ? [{ agent: readyAgents[0] }] : [];
+    // Nobody named: the lead answers first and delegates
+    const agent = readyAgents.find((a) => a.isManager) ?? readyAgents[0];
+    return agent ? [{ agent }] : [];
   }
 
   async sendMessage(req: SendMessageRequest): Promise<{
@@ -673,11 +741,8 @@ export class HiveOrchestrator extends EventEmitter {
     const session = this.store.getSession(req.sessionId);
     if (!session) throw new Error(`Session not found: ${req.sessionId}`);
 
-    const project = session.projectId ? this.store.getProject(session.projectId) : null;
-    const projectManagerId = project?.managerAgentId;
-    const readyAgents = this.store
-      .listAgents()
-      .filter((a) => a.enabled && (this.availabilityMap.get(a.id)?.available ?? false));
+    const room = this.getRoom(session.id);
+    const readyAgents = room.members;
 
     // Only treat @mention as explicit if it matches @all or an actual enabled agent (not emails or @types/node)
     const mentionedHandles = Array.from(req.content.matchAll(/@([a-zA-Z0-9_-]+)/g)).map((m) =>
@@ -690,14 +755,9 @@ export class HiveOrchestrator extends EventEmitter {
         readyAgents.some((a) => a.handle.toLowerCase() === h || a.id.toLowerCase() === h)
       );
 
-    const targets = this.resolveTargets(
-      req.content,
-      req.targetAgentIds,
-      req.scopesByAgent,
-      projectManagerId
-    );
+    const targets = this.resolveTargets(readyAgents, req.content, req.targetAgentIds, req.scopesByAgent);
     if (req.answersSeqId && targets.length === 0) {
-      throw new Error("The agent that asked is no longer available. Enable it in the Agent Roster, then answer again.");
+      throw new Error("The agent that asked is no longer available. Check that it is still a member of this room and enabled in the Agent Roster, then answer again.");
     }
     const visibility: EventVisibility = req.visibility ?? "shared";
 
@@ -732,10 +792,10 @@ export class HiveOrchestrator extends EventEmitter {
       !req.useWorktrees &&
       !targets.some((t) => t.scopes?.length);
     if (isDebate) {
-      const manager =
-        readyAgents.find((a) => a.id === projectManagerId) ?? readyAgents.find((a) => a.isManager);
+      const manager = readyAgents.find((a) => a.isManager);
       void this.runDebate({
         session,
+        room,
         participants: targets.map((t) => t.agent),
         manager,
         rounds: debateRounds,
@@ -757,12 +817,7 @@ export class HiveOrchestrator extends EventEmitter {
       visibility
     );
 
-    const isTargetManager =
-      targets.length === 1 &&
-      (projectManagerId
-        ? targets[0].agent.id === projectManagerId
-        : Boolean(targets[0].agent.isManager));
-    const isManagerTurn = !hasExplicitMention && isTargetManager;
+    const isManagerTurn = !hasExplicitMention && targets.length === 1 && Boolean(targets[0].agent.isManager);
     const managerWorkers = isManagerTurn
       ? readyAgents.filter((a) => a.id !== targets[0].agent.id)
       : undefined;
@@ -771,11 +826,14 @@ export class HiveOrchestrator extends EventEmitter {
       targets.map(({ agent, scopes }) =>
         this.runSingleAgent({
           session,
+          room,
           agent,
+          sharedRequest: targets.length > 1,
           snapshotSeqId,
           taskPrompt: enrichedPrompt,
           visibility,
-          scopes,
+          // The lead answers for the whole room, so its own files are no limit there
+          scopes: scopes ?? (managerWorkers ? undefined : agent.scopes),
           useWorktree: useWorktrees,
           transport,
           managerWorkers,
@@ -793,6 +851,7 @@ export class HiveOrchestrator extends EventEmitter {
   /** Openings in parallel, rebuttals one at a time so each agent answers the latest message, then a conclusion. */
   private async runDebate(params: {
     session: SessionInfo;
+    room: Room;
     participants: AgentConfig[];
     manager?: AgentConfig;
     rounds: number;
@@ -800,7 +859,7 @@ export class HiveOrchestrator extends EventEmitter {
     snapshotSeqId: number;
     transport: DispatchTransport;
   }): Promise<void> {
-    const { session, participants, manager, rounds, question, snapshotSeqId, transport } = params;
+    const { session, room, participants, manager, rounds, question, snapshotSeqId, transport } = params;
     const debateId = crypto.randomUUID();
     const abortCtrl = new AbortController();
     this.activeRuns.set(debateId, abortCtrl); // so Stop also works between two turns
@@ -810,6 +869,7 @@ export class HiveOrchestrator extends EventEmitter {
       const isOpening = turn.phase === "opening";
       const result = await this.runSingleAgent({
         session,
+        room,
         agent,
         snapshotSeqId: isOpening ? snapshotSeqId : this.store.getLatestSeqId(session.id),
         taskPrompt: buildDebatePrompt({ turn, rounds, agent, participants, question }),
@@ -939,7 +999,9 @@ export class HiveOrchestrator extends EventEmitter {
 
   private async runSingleAgent(params: {
     session: SessionInfo;
+    room: Room;
     agent: AgentConfig;
+    sharedRequest?: boolean; // Other members got the same request
     snapshotSeqId: number;
     taskPrompt: string;
     visibility: EventVisibility;
@@ -954,7 +1016,9 @@ export class HiveOrchestrator extends EventEmitter {
   }): Promise<{ ok: boolean; agentName: string; handle: string; text?: string; filesChanged?: string[]; worktreeBranch?: string; error?: string }> {
     const {
       session,
+      room,
       agent,
+      sharedRequest,
       snapshotSeqId,
       taskPrompt,
       visibility,
@@ -976,6 +1040,8 @@ export class HiveOrchestrator extends EventEmitter {
 
     let executionPath = session.workspacePath;
     let worktreeBranch: string | undefined;
+    const effectiveDriver = this.resolveDriver(agent, transport);
+    const readOnly = Boolean(debate) || (effectiveDriver !== "api" && this.approvalGate.getPolicy() === "ask");
 
     try {
       if (useWorktree) {
@@ -983,7 +1049,7 @@ export class HiveOrchestrator extends EventEmitter {
         const wt = await createWorktree(session.workspacePath, agent.handle);
         executionPath = wt.path;
         worktreeBranch = wt.branch;
-      } else if (scopes && scopes.length > 0) {
+      } else if (scopes && scopes.length > 0 && !readOnly) {
         for (const pattern of scopes) {
           const res = this.lockManager.acquire({
             agentId: agent.id,
@@ -1008,11 +1074,10 @@ export class HiveOrchestrator extends EventEmitter {
       });
 
       const events = this.store.listEvents(session.id);
-      const effectiveDriver = this.resolveDriver(agent, transport);
-      const readOnly =
-        Boolean(debate) || (effectiveDriver !== "api" && this.approvalGate.getPolicy() === "ask");
       // Delegated workers report to the manager, and a debate turn must not wait for the user
       const askNote = debate || isolatedRun ? undefined : ASK_USER_INSTRUCTIONS;
+      const teamNote =
+        debate || managerWorkers ? undefined : buildTeamNote(agent, room.members, Boolean(sharedRequest));
       const gitPermission = debate ? "view" : this.gitPermission;
       const gitAllowed =
         effectiveDriver === "cli" && effectiveGitPermission(agent, gitPermission, readOnly) !== "view";
@@ -1057,25 +1122,16 @@ export class HiveOrchestrator extends EventEmitter {
         },
       };
 
-      const projectRoles = session.projectId ? this.store.listProjectRoles(session.projectId) : [];
-      const savedRole = projectRoles.find((r) => r.agentId === agent.id);
-      const effectiveAgent: AgentConfig = {
-        ...agent,
-        model: savedRole?.model || agent.model,
-        effort: savedRole?.effort || agent.effort,
-        roleFlag: savedRole?.roleFlag || agent.roleFlag,
-      };
-
       callbacks.onChunk("", "thinking");
       const before = effectiveDriver === "api" ? null : await takeWorkspaceSnapshot(executionPath);
       const runDriver = () =>
         effectiveDriver === "api"
           ? runApiAgent({
               sessionId: session.id,
-              agent: effectiveAgent,
+              agent,
               compiled: (() => {
                 const compiled = compileForApiAgent({
-                  agent: effectiveAgent,
+                  agent,
                   // The triggering message is replaced by taskPrompt, which also carries its attachments
                   events: focusedTaskOnly ? [] : events.filter((e) => includeSnapshotEvent || e.seqId !== snapshotSeqId),
                   workspacePath: executionPath,
@@ -1085,8 +1141,9 @@ export class HiveOrchestrator extends EventEmitter {
                   extraUserPrompt: taskPrompt,
                 });
                 if (managerWorkers && managerWorkers.length > 0) {
-                  compiled.systemPrompt += `\n\n${buildManagerDelegationAppendix(managerWorkers, projectRoles)}`;
+                  compiled.systemPrompt += `\n\n${buildManagerDelegationAppendix(managerWorkers, room.custom)}`;
                 }
+                if (teamNote) compiled.systemPrompt += `\n\n${teamNote}`;
                 if (askNote) compiled.systemPrompt += `\n\n${askNote}`;
                 return compiled;
               })(),
@@ -1105,7 +1162,7 @@ export class HiveOrchestrator extends EventEmitter {
           ? (() => {
               const cursor = this.store.getAgentCursor(session.id, agent.id);
               const delta = compileDeltaForCliAgent({
-                agent: effectiveAgent,
+                agent,
                 events: focusedTaskOnly ? [] : events,
                 lastSeenSeqId: cursor.lastSeenSeqId,
                 snapshotSeqId,
@@ -1113,13 +1170,14 @@ export class HiveOrchestrator extends EventEmitter {
                 scopes,
                 hasCliSession: false,
                 managerWorkers,
-                projectRoles,
+                fixedRoles: room.custom,
+                teamNote,
                 includeSnapshotEvent,
                 readOnly: readOnly && !debate, // debate prompts state their own read-only rule
                 askNote,
               });
               return runMcpAgent({
-                agent: effectiveAgent,
+                agent,
                 delta,
                 workspacePath: executionPath,
                 mcpHost: this.mcpHost,
@@ -1130,7 +1188,7 @@ export class HiveOrchestrator extends EventEmitter {
               const cursor = this.store.getAgentCursor(session.id, agent.id);
               const hasCliSession = !isolatedRun && agent.cliPreset === "claude" && Boolean(cursor.cliSessionId);
               const delta = compileDeltaForCliAgent({
-                agent: effectiveAgent,
+                agent,
                 events: focusedTaskOnly ? [] : events,
                 lastSeenSeqId: cursor.lastSeenSeqId,
                 snapshotSeqId,
@@ -1138,14 +1196,15 @@ export class HiveOrchestrator extends EventEmitter {
                 scopes,
                 hasCliSession,
                 managerWorkers,
-                projectRoles,
+                fixedRoles: room.custom,
+                teamNote,
                 includeSnapshotEvent,
                 readOnly: readOnly && !debate, // debate prompts state their own read-only rule
                 askNote,
                 gitNote: debate ? undefined : describeGitPermission(agent, gitPermission, readOnly),
               });
               return runCliAgent({
-                agent: effectiveAgent,
+                agent,
                 delta,
                 workspacePath: executionPath,
                 cliSessionId: isolatedRun ? undefined : cursor.cliSessionId,
@@ -1175,13 +1234,15 @@ export class HiveOrchestrator extends EventEmitter {
         workspacePath: session.workspacePath,
       });
 
+      // Members share the plan and quota of the agent they run on
+      const baseAgentId = agent.baseAgentId ?? agent.id;
       if (result.quotaWindows?.length) {
-        this.usageTracker.saveProviderQuota(agent.id, result.quotaWindows);
+        this.usageTracker.saveProviderQuota(baseAgentId, result.quotaWindows);
       } else if (agent.driver === "cli" && agent.cliPreset === "agy") {
         this.refreshLiveQuotasInBackground(session.id, true);
       }
       if (result.usage) {
-        this.usageTracker.record(session.id, agent, result.usage);
+        this.usageTracker.record(session.id, { ...agent, id: baseAgentId }, result.usage);
         this.broadcast({
           type: "usage_updated",
           summaries: this.getUsageSummaries(session.id),
@@ -1237,6 +1298,8 @@ export class HiveOrchestrator extends EventEmitter {
       if (managerWorkers && managerWorkers.length > 0) {
         const delegations = parseDelegationTasks(result.text);
         if (delegations.length > 0) {
+          const projectRoles =
+            session.projectId && !room.custom ? this.store.listProjectRoles(session.projectId) : [];
           const allSessionEvents = this.store.listEvents(session.id);
           const workerTargets = delegations
             .map((d) => {
@@ -1247,7 +1310,7 @@ export class HiveOrchestrator extends EventEmitter {
               );
               if (!worker) return null;
               const saved = projectRoles.find((r) => r.agentId === worker.id);
-              if (session.projectId && saved?.source !== "user" && (d.roleFlag || d.model || d.effort)) {
+              if (!room.custom && session.projectId && saved?.source !== "user" && (d.roleFlag || d.model || d.effort)) {
                 this.store.upsertProjectRole({
                   projectId: session.projectId,
                   agentId: worker.id,
@@ -1289,19 +1352,23 @@ export class HiveOrchestrator extends EventEmitter {
                 if (fileBlock) parts.push(fileBlock);
               }
 
+              // What the user chose for a worker wins over the Manager's suggestion
+              const chosen = room.custom ? worker : saved?.source === "user" ? saved : undefined;
+              const suggested = room.custom ? { ...d, model: undefined, effort: undefined } : d;
+              const runnable: AgentConfig = {
+                ...worker,
+                model: chosen?.model || suggested.model || worker.model,
+                effort: chosen?.effort || suggested.effort || worker.effort,
+                roleFlag: chosen?.roleFlag || suggested.roleFlag || worker.roleFlag,
+              };
               return {
-                worker: {
-                  ...worker,
-                  model: d.model || worker.model,
-                  effort: d.effort || worker.effort,
-                  roleFlag: d.roleFlag || worker.roleFlag,
-                },
+                worker: runnable,
                 task: d.task,
                 curatedPrompt: parts.join("\n\n"),
-                scopes: d.scopes,
-                roleFlag: d.roleFlag,
-                model: d.model,
-                effort: d.effort,
+                scopes: d.scopes ?? worker.scopes,
+                roleFlag: room.custom ? runnable.roleFlag : d.roleFlag,
+                model: room.custom ? runnable.model : d.model,
+                effort: room.custom ? runnable.effort : d.effort,
                 filesCount: d.files?.length ?? 0,
                 seqCount: d.contextSeqIds?.length ?? 0,
               };
@@ -1344,6 +1411,7 @@ export class HiveOrchestrator extends EventEmitter {
               workerTargets.map((wt) =>
                 this.runSingleAgent({
                   session,
+                  room,
                   agent: wt.worker,
                   snapshotSeqId: workerSnapshot,
                   taskPrompt: wt.curatedPrompt,
@@ -1384,6 +1452,7 @@ export class HiveOrchestrator extends EventEmitter {
               const synthSnapshot = this.store.getLatestSeqId(session.id);
               await this.runSingleAgent({
                 session,
+                room,
                 agent,
                 snapshotSeqId: synthSnapshot,
                 taskPrompt:

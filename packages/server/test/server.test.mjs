@@ -110,14 +110,20 @@ test("a file from a removed worktree is previewed from the workspace", async () 
   assert.equal(JSON.parse((await get(fsUrl("read", { path: gone }), local)).body).content, "hello");
 });
 
-test("the web client can clear a project role", async (t) => {
+test("the web client edits the lineup of a project and of a room; bad input is refused", async (t) => {
   const realFetch = globalThis.fetch;
   globalThis.fetch = (url, init) => realFetch(`http://${local}${url}`, init);
   t.after(() => (globalThis.fetch = realFetch));
   const { projectId } = session;
-  await api.upsertProjectRole(projectId, { agentId: "claude-cli", roleFlag: "QA" });
-  assert.equal((await api.deleteProjectRole(projectId, "claude-cli")).ok, true);
-  assert.deepEqual((await api.listProjectRoles(projectId)).roles, []);
+  const saved = await api.saveLineup("sessions", session.id, [
+    { agentId: "claude-cli", handle: "opus" },
+    { agentId: "claude-cli", handle: "opus" },
+  ]);
+  assert.deepEqual(saved.members.map((m) => m.handle), ["opus", "opus-2"]);
+  assert.deepEqual(await api.getLineup("sessions", session.id), saved);
+  assert.equal((await api.getLineup("projects", projectId)).custom, false);
+  await assert.rejects(api.saveLineup("projects", projectId, [{ agentId: "nope" }]), /400.*Unknown agent/);
+  assert.ok((await api.listModels("claude-cli")).models.some((m) => m.id === "opus"));
 });
 
 test("Git status and permission are served, and unknown values are refused", async (t) => {

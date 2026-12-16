@@ -58,7 +58,7 @@ export interface DebateTurn {
 
 export type DriverKind = "api" | "cli" | "mcp";
 export type DispatchTransport = "auto" | "cli" | "mcp";
-export type EffortLevel = "low" | "medium" | "high";
+export type EffortLevel = "low" | "medium" | "high" | "xhigh" | "max";
 export type ApiProvider = "openai" | "anthropic" | "gemini" | "openai-compatible";
 export type CliPreset = "claude" | "codex" | "gemini" | "qwen" | "agy" | "custom";
 export type ApprovalPolicy = "auto" | "ask";
@@ -92,11 +92,39 @@ export interface AgentConfig {
   // Shared & Quota/Plan
   systemPrompt?: string;
   roleFlag?: string; // Default role badge (overridden per-project in ProjectAgentRole)
-  effort?: EffortLevel; // low | medium | high
+  effort?: EffortLevel;
+  // Set when this config is a room member running on top of an installed agent
+  baseAgentId?: string;
+  scopes?: string[];
   planLabel?: string; // e.g. "Max", "Pro", "Plus", "Free"
   quotaCeilingTokens?: number;
   quotaCeilingUsd?: number;
   quotaWindowHours?: number;
+}
+
+/** An agent in a chat room. The same installed agent can take part several times. */
+export interface RoomMember {
+  id: string;
+  agentId: string; // The installed agent it runs on
+  name: string;
+  handle: string; // Unique in the room, for @mentions
+  color: string;
+  model?: string; // Empty: the agent's default
+  effort?: EffortLevel;
+  role?: string;
+  scopes?: string[]; // Files it is responsible for
+  isLead?: boolean; // Receives messages that name nobody, and splits the work
+}
+
+export interface Lineup {
+  members: RoomMember[];
+  custom: boolean; // false: follows the agents enabled in the Roster, until someone edits it
+}
+
+export interface ModelOption {
+  id: string;
+  label: string;
+  efforts?: EffortLevel[]; // Levels this model accepts; absent: the CLI's usual ones
 }
 
 export interface AgentAvailability {

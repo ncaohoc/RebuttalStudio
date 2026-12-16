@@ -1,6 +1,6 @@
 # Agent rooms
 
-Status: waiting for approval.
+Status: approved and built.
 
 ## Intent
 
@@ -17,7 +17,7 @@ Everything else below is our proposal.
 - A member has: base agent (from the Roster), display name, handle, model, effort, role, optional
   file scopes, and whether it is the lead. At most one lead per lineup.
 - Opening a new project shows a setup step for its default lineup, prefilled with one member per
-  agent that is ready. It can be changed later in the project.
+  agent that is ready, the first one as lead. It can be changed later in the project.
 - A new room gets a **copy** of the project's lineup. Editing a room changes only that room, and
   editing the project's lineup changes only rooms created afterwards.
 - A room can be reset to the project's lineup, or its lineup saved as the project's default.

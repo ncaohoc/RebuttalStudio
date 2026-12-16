@@ -1,25 +1,20 @@
 import React, { useState } from "react";
-import type { AgentConfig, ApiProvider, CliPreset, DriverKind, EffortLevel, ProjectAgentRole } from "@hivemind/shared";
+import type { AgentConfig, ApiProvider, CliPreset, DriverKind, EffortLevel } from "@hivemind/shared";
 
 interface Props {
   initial?: AgentConfig;
-  projectRole?: ProjectAgentRole;
   onClose: () => void;
-  onSave: (
-    agent: AgentConfig,
-    roleUpdate?: { roleFlag: string; model?: string; effort?: EffortLevel; scopes?: string[] }
-  ) => Promise<void>;
+  onSave: (agent: AgentConfig) => Promise<void>;
 }
 
-export const AgentModal: React.FC<Props> = ({ initial, projectRole, onClose, onSave }) => {
+export const AgentModal: React.FC<Props> = ({ initial, onClose, onSave }) => {
   const [name, setName] = useState(initial?.name ?? "New Agent");
   const [handle, setHandle] = useState(initial?.handle ?? "agent");
   const [driver, setDriver] = useState<DriverKind>(initial?.driver ?? "cli");
   const [color, setColor] = useState(initial?.color ?? "#38bdf8");
   const [provider, setProvider] = useState<ApiProvider>(initial?.provider ?? "openai-compatible");
-  const [model, setModel] = useState(projectRole?.model ?? initial?.model ?? "");
-  const [effort, setEffort] = useState<EffortLevel>(projectRole?.effort ?? initial?.effort ?? "medium");
-  const [roleFlag, setRoleFlag] = useState(projectRole?.roleFlag ?? initial?.roleFlag ?? "");
+  const [model, setModel] = useState(initial?.model ?? "");
+  const [effort, setEffort] = useState<EffortLevel>(initial?.effort ?? "medium");
   const [planLabel, setPlanLabel] = useState(initial?.planLabel ?? "");
   const [baseUrl, setBaseUrl] = useState(initial?.baseUrl ?? "");
   const [apiKey, setApiKey] = useState("");
@@ -53,7 +48,7 @@ export const AgentModal: React.FC<Props> = ({ initial, projectRole, onClose, onS
         provider: driver === "api" ? provider : undefined,
         model: model.trim() || undefined,
         effort,
-        roleFlag: roleFlag.trim() || undefined,
+        roleFlag: initial?.roleFlag,
         planLabel: planLabel.trim() || undefined,
         baseUrl: driver === "api" && baseUrl.trim() ? baseUrl.trim() : undefined,
         apiKey: driver === "api" && apiKey.trim() ? apiKey.trim() : undefined,
@@ -69,14 +64,6 @@ export const AgentModal: React.FC<Props> = ({ initial, projectRole, onClose, onS
         quotaCeilingUsd: quotaCeilingUsd ? Number(quotaCeilingUsd) : undefined,
         systemPrompt: systemPrompt.trim() || undefined,
       },
-      projectRole || roleFlag.trim() || model.trim()
-        ? {
-            roleFlag: roleFlag.trim() || "Worker",
-            model: model.trim() || undefined,
-            effort,
-            scopes: projectRole?.scopes, // saving replaces the whole role; keep scopes set in the Roles tab
-          }
-        : undefined
     );
     onClose();
   };
@@ -216,17 +203,9 @@ export const AgentModal: React.FC<Props> = ({ initial, projectRole, onClose, onS
           </>
         )}
 
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: 8 }}>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 8 }}>
           <div className="field">
-            <label>Project Role Flag</label>
-            <input
-              value={roleFlag}
-              onChange={(e) => setRoleFlag(e.target.value)}
-              placeholder="Backend / Frontend / QA"
-            />
-          </div>
-          <div className="field">
-            <label>Model (CLI & API)</label>
+            <label>Default model (CLI & API)</label>
             <input
               value={model}
               onChange={(e) => setModel(e.target.value)}
@@ -234,7 +213,7 @@ export const AgentModal: React.FC<Props> = ({ initial, projectRole, onClose, onS
             />
           </div>
           <div className="field">
-            <label>Effort Level</label>
+            <label>Default effort</label>
             <select value={effort} onChange={(e) => setEffort(e.target.value as EffortLevel)}>
               <option value="low">Low</option>
               <option value="medium">Medium</option>

@@ -6,9 +6,12 @@ import type { AgentConfig, QuotaWindow, UsageSample } from "@hivemind/shared";
 import { describeToolUse } from "./activity.js";
 import { resolveCliExecutable } from "./agentDoctor.js";
 import { gitPermissionArgs } from "./gitPermissions.js";
+import { EFFORT_LEVELS } from "../room.js";
 import type { CliRunContext, DriverResult } from "./types.js";
 
 const SAFE_MODEL_RE = /^[\w.:/@-]+$/;
+// agy model names can already contain the level, and it refuses --effort next to those
+const MODEL_WITH_EFFORT_RE = /-(low|medium|high|xhigh|max)$/;
 
 function sanitizeModelArg(model?: string): string | undefined {
   const trimmed = model?.trim();
@@ -69,7 +72,7 @@ function buildCliInvocation(ctx: CliRunContext): { command: string; args: string
   if (preset === "claude") {
     const args = ["-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages"];
     if (safeModel) args.push("--model", safeModel);
-    if (ctx.agent.effort && /^(low|medium|high)$/.test(ctx.agent.effort)) {
+    if (ctx.agent.effort && EFFORT_LEVELS.includes(ctx.agent.effort)) {
       args.push("--effort", ctx.agent.effort);
     }
     if (ctx.cliSessionId) {
@@ -108,7 +111,7 @@ function buildCliInvocation(ctx: CliRunContext): { command: string; args: string
     // fails with ENAMETOOLONG on Windows once it exceeds ~32K characters.
     const args: string[] = ["--output-format", "stream-json"];
     if (safeModel) args.push("--model", safeModel);
-    if (ctx.agent.effort && /^(low|medium|high)$/.test(ctx.agent.effort)) {
+    if (ctx.agent.effort && EFFORT_LEVELS.includes(ctx.agent.effort) && !MODEL_WITH_EFFORT_RE.test(safeModel ?? "")) {
       args.push("--effort", ctx.agent.effort);
     }
     if (ctx.cliSessionId) args.push("--resume", ctx.cliSessionId);

@@ -130,40 +130,25 @@ export async function startHiveServer(options: StartServerOptions = {}) {
     return { ok: true };
   });
 
-  app.post<{ Params: { id: string }; Body: { agentId: string | null } }>(
-    "/api/projects/:id/manager",
-    async (req) => ({
-      project: orchestrator.setProjectManager(req.params.id, req.body?.agentId ?? null),
-      agents: orchestrator.listPublicAgents(),
-    })
-  );
+  // --- Lineups: the members of a project's new rooms, and of one room ---
+  const lineups = {
+    projects: [orchestrator.getProjectLineup, orchestrator.setProjectLineup],
+    sessions: [orchestrator.getSessionLineup, orchestrator.setSessionLineup],
+  } as const;
+  for (const [kind, [get, set]] of Object.entries(lineups)) {
+    app.get<{ Params: { id: string } }>(`/api/${kind}/:id/lineup`, async (req) => get.call(orchestrator, req.params.id));
+    app.put<{ Params: { id: string }; Body: { members?: unknown } }>(`/api/${kind}/:id/lineup`, async (req, reply) => {
+      try {
+        return set.call(orchestrator, req.params.id, req.body?.members);
+      } catch (err: unknown) {
+        return reply.code(400).send({ error: err instanceof Error ? err.message : String(err) });
+      }
+    });
+  }
 
-  app.get<{ Params: { id: string } }>("/api/projects/:id/roles", async (req) => ({
-    roles: orchestrator.listProjectRoles(req.params.id),
+  app.get<{ Params: { id: string } }>("/api/agents/:id/models", async (req) => ({
+    models: await orchestrator.listAgentModels(req.params.id),
   }));
-
-  app.put<{
-    Params: { id: string };
-    Body: { agentId: string; roleFlag: string; model?: string; effort?: "low" | "medium" | "high"; scopes?: string[] };
-  }>("/api/projects/:id/roles", async (req) => ({
-    role: orchestrator.upsertProjectRole({
-      projectId: req.params.id,
-      agentId: req.body.agentId,
-      roleFlag: req.body.roleFlag,
-      model: req.body.model,
-      effort: req.body.effort,
-      scopes: req.body.scopes,
-      source: "user",
-    }),
-  }));
-
-  app.delete<{ Params: { id: string; agentId: string } }>(
-    "/api/projects/:id/roles/:agentId",
-    async (req) => {
-      orchestrator.deleteProjectRole(req.params.id, req.params.agentId);
-      return { ok: true };
-    }
-  );
 
   // --- Sessions ---
   app.get<{ Querystring: { projectId?: string } }>("/api/sessions", async (req) => ({
@@ -264,10 +249,6 @@ export async function startHiveServer(options: StartServerOptions = {}) {
       };
     }
   );
-
-  app.post<{ Body: { agentId: string | null } }>("/api/agents/manager", async (req) => ({
-    agents: orchestrator.setManagerAgent(req.body?.agentId ?? null),
-  }));
 
   app.post("/api/runs/stop", async () => ({
     stopped: orchestrator.stopAllRuns(),

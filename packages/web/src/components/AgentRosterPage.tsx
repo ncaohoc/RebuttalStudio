@@ -53,8 +53,8 @@ export const AgentRosterPage: React.FC<Props> = ({
         <div>
           <h2 style={{ margin: "0 0 4px", fontSize: 18 }}>Agent Roster & Global Setup</h2>
           <div style={{ fontSize: 12, color: "var(--text-2)" }}>
-            Install CLIs, configure API keys, toggle CLI/MCP mode, and enable agents globally. Assign per-project
-            roles inside each project&apos;s <strong>Roles</strong> sub-tab.
+            Install CLIs, configure API keys, toggle CLI/MCP mode, and enable agents globally. Choose who is in
+            a room, with their model, effort and role, in its <strong>Members</strong> tab.
           </div>
         </div>
         <div style={{ display: "flex", gap: 8 }}>

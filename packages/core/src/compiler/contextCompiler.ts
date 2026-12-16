@@ -2,10 +2,9 @@ import type {
   AgentConfig,
   CanonicalEvent,
   DelegationTask,
-  EffortLevel,
-  ProjectAgentRole,
   SkillSummary,
 } from "@hivemind/shared";
+import { EFFORT_LEVELS } from "../room.js";
 import { formatAttachmentRefs, formatAttachmentsForPrompt } from "../capabilities/attachments.js";
 
 export interface CompiledMessage {
@@ -194,7 +193,8 @@ export function compileDeltaForCliAgent(params: {
   hasCliSession?: boolean;
   includeSnapshotEvent?: boolean; // The snapshot event is context, not the message behind taskPrompt
   managerWorkers?: AgentConfig[];
-  projectRoles?: ProjectAgentRole[];
+  fixedRoles?: boolean; // The user set up the workers: the Manager does not choose their role, model or effort
+  teamNote?: string; // Who else is in the room
   readOnly?: boolean;
   gitNote?: string; // What this run may do with Git
   askNote?: string; // How this run may ask the user something
@@ -243,6 +243,8 @@ export function compileDeltaForCliAgent(params: {
     sections.push(`[ASSIGNED PROJECT ROLE]: ${params.agent.roleFlag.trim()}`);
   }
 
+  if (params.teamNote) sections.push(params.teamNote);
+
   if (params.agent.systemPrompt?.trim()) {
     sections.push(`[AGENT INSTRUCTIONS]:\n${params.agent.systemPrompt.trim()}`);
   }
@@ -263,7 +265,7 @@ export function compileDeltaForCliAgent(params: {
   if (params.askNote) sections.push(params.askNote);
 
   if (params.managerWorkers && params.managerWorkers.length > 0) {
-    sections.push(buildManagerDelegationAppendix(params.managerWorkers, params.projectRoles));
+    sections.push(buildManagerDelegationAppendix(params.managerWorkers, params.fixedRoles));
   }
 
   sections.push(`[CURRENT TASK FOR @${params.agent.handle}]:\n${params.taskPrompt}`);
@@ -282,31 +284,34 @@ export function compileDeltaForCliAgent(params: {
  */
 export function buildManagerDelegationAppendix(
   workers: AgentConfig[],
-  projectRoles: ProjectAgentRole[] = []
+  fixedRoles = false
 ): string {
-  const roleByAgent = new Map(projectRoles.map((r) => [r.agentId, r]));
   const roster = workers
     .map((w) => {
-      const r = roleByAgent.get(w.id);
-      const roleInfo = r
-        ? ` | Saved Role: [${r.roleFlag}]${r.model ? ` model=${r.model}` : ""}${r.effort ? ` effort=${r.effort}` : ""}`
-        : "";
-      return `- @${w.handle} (${w.name}, ${w.driver.toUpperCase()}${roleInfo})`;
+      const info = [
+        w.roleFlag && `role: ${w.roleFlag}`,
+        w.model && `model: ${w.model}`,
+        w.effort && `effort: ${w.effort}`,
+        w.scopes?.length && `files: ${w.scopes.join(", ")}`,
+      ].filter(Boolean);
+      return `- @${w.handle} (${w.name}, ${w.driver.toUpperCase()})${info.length ? ` | ${info.join(" | ")}` : ""}`;
     })
     .join("\n");
   return [
     `[MANAGER ROLE — LEAD ORCHESTRATOR]`,
     `You hold the Manager flag. You received this user request FIRST so peer workers spend 0 tokens unless you delegate to them.`,
-    `Available peer workers (and any remembered project role flags):`,
+    `Available peer workers:`,
     roster,
-    `Evaluate the request. If it is simple, answer directly. If it should be split across peer workers, recommend the best agent + roleFlag + model + effort + scopes + optional curated context/files for each slice in a fenced \`hivemind-delegate\` JSON block at the end of your response:`,
+    `Evaluate the request. If it is simple, answer directly. If it should be split across peer workers, ${
+      fixedRoles
+        ? "give each slice to the worker whose role fits it, never give two workers the same work, and leave out workers that are not needed. Their role, model and effort are fixed by the user. Put the slices"
+        : "recommend the best agent + roleFlag + model + effort + scopes + optional curated context/files for each slice"
+    } in a fenced \`hivemind-delegate\` JSON block at the end of your response:`,
     "```hivemind-delegate",
     `[`,
     `  {`,
     `    "agent": "${workers[0]?.handle ?? "codex"}",`,
-    `    "roleFlag": "Backend",`,
-    `    "model": "opus",`,
-    `    "effort": "medium",`,
+    ...(fixedRoles ? [] : [`    "roleFlag": "Backend",`, `    "model": "opus",`, `    "effort": "medium",`]),
     `    "scopes": ["src/api/**"],`,
     `    "files": ["src/api/auth.ts"],`,
     `    "contextSeqIds": [1, 3],`,
@@ -329,10 +334,7 @@ export function parseDelegationTasks(text: string): DelegationTask[] {
       .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === "object"))
       .map((item) => {
         const rawEffort = String(item.effort ?? "").toLowerCase();
-        const effort: EffortLevel | undefined =
-          rawEffort === "low" || rawEffort === "medium" || rawEffort === "high"
-            ? rawEffort
-            : undefined;
+        const effort = EFFORT_LEVELS.find((e) => e === rawEffort);
         return {
           agent: String(item.agent ?? "").replace(/^@/, "").trim(),
           task: String(item.task ?? "").trim(),

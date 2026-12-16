@@ -75,8 +75,9 @@ console.log("cli-reply");`
 });
 
 test("the Manager concludes even when it was not called", async (t) => {
-  const { send, concluded, orchestrator } = await setupDebate(t, { ids: ["a", "b", "m"] });
-  orchestrator.setManagerAgent("m");
+  const { send, concluded, orchestrator, session } = await setupDebate(t, { ids: ["a", "b", "m"] });
+  const { members } = orchestrator.getSessionLineup(session.id);
+  orchestrator.setSessionLineup(session.id, members.map((m) => ({ ...m, isLead: m.id === "m" })));
   await send("@a @b go");
   assert.equal((await concluded()).actorId, "m");
 });

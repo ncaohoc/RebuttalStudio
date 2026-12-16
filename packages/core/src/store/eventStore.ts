@@ -11,6 +11,7 @@ import type {
   EventVisibility,
   ProjectAgentRole,
   ProjectInfo,
+  RoomMember,
   SessionInfo,
   UsageSample,
 } from "@hivemind/shared";
@@ -149,6 +150,14 @@ export class EventStore {
       // column already exists
     }
 
+    for (const table of ["projects", "sessions"]) {
+      try {
+        this.db.exec(`ALTER TABLE ${table} ADD COLUMN lineup_json TEXT;`);
+      } catch {
+        // column already exists
+      }
+    }
+
     const moved = movedChatDir();
     if (moved) {
       // Claude finds a conversation to resume by its folder, so these start again from the shared history
@@ -270,6 +279,18 @@ export class EventStore {
     this.db.prepare(`DELETE FROM projects WHERE id = ?`).run(projectId);
   }
 
+  // --- Lineups (null: not edited yet) ---
+  getLineup(table: "projects" | "sessions", id: string): RoomMember[] | null {
+    const row = this.db.prepare(`SELECT lineup_json FROM ${table} WHERE id = ?`).get(id) as
+      | { lineup_json: string | null }
+      | undefined;
+    return row?.lineup_json ? (JSON.parse(row.lineup_json) as RoomMember[]) : null;
+  }
+
+  setLineup(table: "projects" | "sessions", id: string, members: RoomMember[] | null): void {
+    this.db.prepare(`UPDATE ${table} SET lineup_json = ? WHERE id = ?`).run(members && JSON.stringify(members), id);
+  }
+
   // --- Sessions ---
   createSession(title: string, workspacePath: string, projectId?: string): SessionInfo {
     const project = projectId ? this.getProject(projectId) : null;
@@ -278,10 +299,11 @@ export class EventStore {
     const now = new Date().toISOString();
     this.db
       .prepare(
-        `INSERT INTO sessions (id, project_id, title, workspace_path, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?)`
+        // The room gets its own copy of the project's lineup
+        `INSERT INTO sessions (id, project_id, title, workspace_path, created_at, updated_at, lineup_json)
+         SELECT ?, id, ?, path, ?, ?, lineup_json FROM projects WHERE id = ?`
       )
-      .run(id, resolvedProj.id, title, resolvedProj.path, now, now);
+      .run(id, title, now, now, resolvedProj.id);
     this.db.prepare(`UPDATE projects SET updated_at = ? WHERE id = ?`).run(now, resolvedProj.id);
     return {
       id,

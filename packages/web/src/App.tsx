@@ -6,7 +6,6 @@ import {
   ChevronDown,
   ChevronRight,
   Code2,
-  Crown,
   Eye,
   EyeOff,
   FileText,
@@ -47,13 +46,12 @@ import type {
   CanonicalEvent,
   DispatchTransport,
   DriverKind,
-  EffortLevel,
   EventVisibility,
   FileLockInfo,
   GitPermission,
   McpServerStatus,
-  ProjectAgentRole,
   ProjectInfo,
+  RoomMember,
   ServerWsMessage,
   SessionInfo,
   SkillSummary,
@@ -66,9 +64,10 @@ import { EventCard } from "./components/EventCard";
 import { FileViewer } from "./components/FileViewer";
 import { GitStatusPanel } from "./components/GitStatusPanel";
 import { LiveMessage, type StreamLane } from "./components/LiveMessage";
+import { MembersTab } from "./components/MembersTab";
 import { MarkdownView } from "./components/MarkdownView";
 import { PopoverMenu } from "./components/PopoverMenu";
-import { ProjectRolesTab } from "./components/ProjectRolesTab";
+import { ProjectSetupModal } from "./components/ProjectSetupModal";
 import { RepoExplorerTab } from "./components/RepoExplorerTab";
 import { UsagePanel } from "./components/UsagePanel";
 import { usageColor } from "./usageFormat";
@@ -90,14 +89,15 @@ export const App: React.FC = () => {
   const [activeProjectId, setActiveProjectId] = useState<string>("");
   const [expandedProjects, setExpandedProjects] = useState<Record<string, boolean>>({});
   const [sessionsByProject, setSessionsByProject] = useState<Record<string, SessionInfo[]>>({});
-  const [projectRoles, setProjectRoles] = useState<Record<string, ProjectAgentRole>>({});
+  const [room, setRoom] = useState<{ sessionId: string; members: RoomMember[] }>({ sessionId: "", members: [] });
+  const [projectSetup, setProjectSetup] = useState<{ project: ProjectInfo; members: RoomMember[] } | null>(null);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [sessions, setSessions] = useState<SessionInfo[]>([]);
   const [activeSessionId, setActiveSessionId] = useState<string>("");
   const [chatChitProjectId, setChatChitProjectId] = useState<string>("");
   const [chatChitSessions, setChatChitSessions] = useState<SessionInfo[]>([]);
   const [mainView, setMainView] = useState<MainView>("cook");
-  const [workspaceSubTab, setWorkspaceSubTab] = useState<"chat" | "files" | "roles">("chat");
+  const [workspaceSubTab, setWorkspaceSubTab] = useState<"chat" | "files" | "members">("chat");
   const [events, setEvents] = useState<CanonicalEvent[]>([]);
   const [agents, setAgents] = useState<AgentConfig[]>([]);
   const [agentStates, setAgentStates] = useState<Record<string, AgentRuntimeState>>({});
@@ -163,9 +163,7 @@ export const App: React.FC = () => {
   const geminiHostRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const activeSessionIdRef = useRef(activeSessionId);
-  const agentsRef = useRef(agents);
   activeSessionIdRef.current = activeSessionId;
-  agentsRef.current = agents;
   const isDesktop = Boolean(window.hivemindDesktop?.isDesktop);
 
   // Auto-grow composer textarea up to 220px, then scroll
@@ -184,19 +182,6 @@ export const App: React.FC = () => {
     const id = setInterval(() => setNowMs(Date.now()), 30_000);
     return () => clearInterval(id);
   }, []);
-
-  // Load saved Project Role Flags whenever activeProjectId changes
-  useEffect(() => {
-    if (!activeProjectId) return;
-    api
-      .listProjectRoles(activeProjectId)
-      .then(({ roles }) => {
-        const map: Record<string, ProjectAgentRole> = {};
-        for (const r of roles) map[r.agentId] = r;
-        setProjectRoles(map);
-      })
-      .catch(() => {});
-  }, [activeProjectId]);
 
   const activeProject = useMemo(
     () => projects.find((p) => p.id === activeProjectId) ?? null,
@@ -220,6 +205,24 @@ export const App: React.FC = () => {
     () => agents.filter((a) => a.enabled && availabilityMap[a.id]?.available),
     [agents, availabilityMap]
   );
+
+  // A room nobody edited yet follows the enabled agents, so it is read again when those change
+  useEffect(() => {
+    if (!activeSessionId) return;
+    let current = true;
+    api
+      .getLineup("sessions", activeSessionId)
+      .then(({ members }) => current && setRoom({ sessionId: activeSessionId, members }))
+      .catch(console.error);
+    return () => {
+      current = false;
+    };
+  }, [activeSessionId, readyAgents]);
+
+  const roomMembers = room.sessionId === activeSessionId ? room.members : [];
+  const readyMembers = roomMembers.filter((m) => readyAgents.some((a) => a.id === m.agentId));
+  const inspectedId = (readyMembers.find((m) => m.id === inspectAgentId) ?? readyMembers[0])?.id ?? "";
+  const colorOf = (id: string) => (roomMembers.find((m) => m.id === id) ?? agents.find((a) => a.id === id))?.color;
 
   const notify = (msg: string) => {
     setStatusToast(msg);
@@ -343,14 +346,6 @@ export const App: React.FC = () => {
                 ? [...prev.filter((e) => e.seqId !== msg.event.seqId), msg.event]
                 : prev
             );
-            // Refresh project roles if Manager just dispatched workers
-            if (msg.event.actorId === "system" && msg.event.actorName === "Manager Dispatch" && activeProjectId) {
-              api.listProjectRoles(activeProjectId).then(({ roles }) => {
-                const map: Record<string, ProjectAgentRole> = {};
-                for (const r of roles) map[r.agentId] = r;
-                setProjectRoles(map);
-              }).catch(() => {});
-            }
           } else if (msg.type === "event_updated") {
             setEvents((prev) => prev.map((e) => (e.seqId === msg.event.seqId ? msg.event : e)));
           } else if (msg.type === "agent_state") {
@@ -388,7 +383,7 @@ export const App: React.FC = () => {
                 copy[msg.runId] = {
                   runId: msg.runId,
                   agentId: msg.agentId,
-                  agentName: agentsRef.current.find((a) => a.id === msg.agentId)?.name ?? msg.agentId,
+                  agentName: copy[msg.runId]?.agentName ?? "Agent",
                   phase: "replying",
                   startedAt: Date.now(),
                   text: copy[msg.runId]?.text ?? "",
@@ -425,7 +420,7 @@ export const App: React.FC = () => {
       if (retryTimer) clearTimeout(retryTimer);
       ws?.close();
     };
-  }, [activeProjectId]);
+  }, []);
 
   useEffect(() => {
     threadEndRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -443,7 +438,7 @@ export const App: React.FC = () => {
   useEffect(() => {
     if (!isDesktop || !window.hivemindDesktop) return;
     const updateBounds = () => {
-      if (mainView !== "gemini" || editingAgent !== null || !geminiHostRef.current) {
+      if (mainView !== "gemini" || editingAgent !== null || projectSetup !== null || !geminiHostRef.current) {
         window.hivemindDesktop?.setGeminiBounds(null);
         return;
       }
@@ -464,12 +459,16 @@ export const App: React.FC = () => {
       window.removeEventListener("resize", updateBounds);
       window.hivemindDesktop?.setGeminiBounds(null);
     };
-  }, [isDesktop, mainView, editingAgent]);
+  }, [isDesktop, mainView, editingAgent, projectSetup]);
 
   const handleSend = async () => {
     if ((!composerText.trim() && attachments.length === 0) || !activeSessionId) return;
-    if (readyAgents.length === 0) {
-      notify("No installed/configured agents enabled. Install a CLI or add an API key first.");
+    if (readyMembers.length === 0) {
+      notify(
+        readyAgents.length === 0
+          ? "No agent is ready. Install a CLI or add an API key in the Roster first."
+          : "Nobody in this room can answer. Add an agent in the Members tab."
+      );
       return;
     }
     const text = composerText.trim() || "Please inspect the attached file(s)/folder(s).";
@@ -562,27 +561,6 @@ export const App: React.FC = () => {
     );
   };
 
-  const handleToggleManager = async (agent: AgentConfig) => {
-    if (!activeProjectId) return;
-    const avail = availabilityMap[agent.id];
-    if (!avail?.available) {
-      notify(`Cannot set ${agent.name} as Manager: ${avail?.reason ?? "Not available"}`);
-      return;
-    }
-    const isCurrentProjManager = activeProject?.managerAgentId === agent.id;
-    const nextId = isCurrentProjManager ? null : agent.id;
-    const res = await api.setProjectManager(activeProjectId, nextId);
-    if (res.project) {
-      setProjects((prev) => prev.map((p) => (p.id === res.project!.id ? { ...p, ...res.project } : p)));
-    }
-    setAgents(res.agents);
-    notify(
-      nextId
-        ? `👑 ${agent.name} is now Manager for project "${activeProject?.name ?? ""}"`
-        : `Cleared Manager flag for project "${activeProject?.name ?? ""}"`
-    );
-  };
-
   const handleStopRuns = async () => {
     const { stopped } = await api.stopAllRuns();
     setLanes({});
@@ -633,23 +611,13 @@ export const App: React.FC = () => {
     setAvailabilityMap((prev) => ({ ...prev, [res.agent.id]: res.availability }));
   };
 
-  const handleSaveAgent = async (
-    agent: AgentConfig,
-    roleUpdate?: { roleFlag: string; model?: string; effort?: EffortLevel; scopes?: string[] }
-  ) => {
+  const handleSaveAgent = async (agent: AgentConfig) => {
     const res = await api.upsertAgent(agent);
     setAgents((prev) => {
       const exists = prev.some((a) => a.id === res.agent.id);
       return exists ? prev.map((a) => (a.id === res.agent.id ? res.agent : a)) : [...prev, res.agent];
     });
     setAvailabilityMap((prev) => ({ ...prev, [res.agent.id]: res.availability }));
-    if (roleUpdate && activeProjectId) {
-      const { role } = await api.upsertProjectRole(activeProjectId, {
-        agentId: res.agent.id,
-        ...roleUpdate,
-      });
-      setProjectRoles((prev) => ({ ...prev, [role.agentId]: role }));
-    }
     const { summaries } = await api.getUsage(activeSessionId);
     setUsageSummaries(summaries);
   };
@@ -721,8 +689,26 @@ export const App: React.FC = () => {
     const { project } = await api.openProject(picked.trim());
     const { projects: pList } = await api.listProjects();
     setProjects(pList.filter((p) => p.name !== CHAT_CHIT_PROJECT_NAME));
+    const [{ members, custom }, { sessions: existing }] = await Promise.all([
+      api.getLineup("projects", project.id),
+      api.listSessions(project.id),
+    ]);
+    if (!custom && existing.length === 0) {
+      setProjectSetup({ project, members }); // continues in handleProjectSetup
+      return;
+    }
     await handleSelectProject(project);
     notify(`Opened project: ${project.name}`);
+  };
+
+  const handleProjectSetup = async (project: ProjectInfo, members: RoomMember[]) => {
+    try {
+      await api.saveLineup("projects", project.id, members);
+      await handleSelectProject(project); // creates the first room, with these members
+      setProjectSetup(null);
+    } catch (err: unknown) {
+      notify(`Project not set up: ${err instanceof Error ? err.message : String(err)}`);
+    }
   };
 
   const handleDeleteProject = async (projectId: string) => {
@@ -904,9 +890,6 @@ export const App: React.FC = () => {
               >
                 <span className="agent-dot" style={{ background: a.color }} />
                 <span>@{a.handle}</span>
-                {activeProject?.managerAgentId === a.id && (
-                  <Crown size={11} color="var(--amber)" aria-label="Project Manager" />
-                )}
                 {(used !== undefined || Boolean(u?.windowTotalTokens)) && (
                   <strong style={{ color: usageColor(used) }}>
                     {used !== undefined ? `${used}%` : `${u?.windowTotalTokens?.toLocaleString()} tok`}
@@ -1250,37 +1233,34 @@ export const App: React.FC = () => {
                 >
                   <SquareTerminal size={13} /> Terminal
                 </button>
-                {mainView === "cook" && (
-                  <div className="driver-toggle">
-                    <button
-                      type="button"
-                      className={workspaceSubTab === "chat" ? "active-cli" : ""}
-                     
-                      onClick={() => setWorkspaceSubTab("chat")}
-                      title="Shared Blackboard chat for this session"
-                    >
-                      <MessageSquare size={11} /> Chat
-                    </button>
+                <div className="driver-toggle">
+                  <button
+                    type="button"
+                    className={workspaceSubTab === "chat" || (mainView !== "cook" && workspaceSubTab === "files") ? "active-cli" : ""}
+                    onClick={() => setWorkspaceSubTab("chat")}
+                    title="Shared Blackboard chat for this session"
+                  >
+                    <MessageSquare size={11} /> Chat
+                  </button>
+                  {mainView === "cook" && (
                     <button
                       type="button"
                       className={workspaceSubTab === "files" ? "active-cli" : ""}
-                     
                       onClick={() => setWorkspaceSubTab("files")}
                       title="Browse project repository files and inspect code"
                     >
                       <FolderOpen size={11} /> Files
                     </button>
-                    <button
-                      type="button"
-                      className={workspaceSubTab === "roles" ? "active-mcp" : ""}
-                     
-                      onClick={() => setWorkspaceSubTab("roles")}
-                      title="Configure Manager, Role Flags, Model, Effort, and Scopes for this project"
-                    >
-                      <Users size={11} /> Roles &amp; Manager
-                    </button>
-                  </div>
-                )}
+                  )}
+                  <button
+                    type="button"
+                    className={workspaceSubTab === "members" ? "active-mcp" : ""}
+                    onClick={() => setWorkspaceSubTab("members")}
+                    title="Who is in this room: agents, models, effort and roles"
+                  >
+                    <Users size={11} /> Members ({roomMembers.length})
+                  </button>
+                </div>
               </div>
 
               {mainView === "cook" && workspaceSubTab === "files" ? (
@@ -1295,28 +1275,14 @@ export const App: React.FC = () => {
                     notify(`Attached "${att.name}" to Chat.`);
                   }}
                 />
-              ) : mainView === "cook" && workspaceSubTab === "roles" ? (
-                <ProjectRolesTab
-                  project={activeProject}
+              ) : workspaceSubTab === "members" && activeSession ? (
+                <MembersTab
+                  sessionId={activeSession.id}
+                  projectId={activeSession.projectId ?? ""}
+                  agents={agents}
                   readyAgents={readyAgents}
-                  projectRoles={projectRoles}
-                  onToggleManager={handleToggleManager}
-                  onSaveRole={async (agentId, role) => {
-                    if (!activeProjectId) return;
-                    const { role: saved } = await api.upsertProjectRole(activeProjectId, {
-                      agentId,
-                      ...role,
-                    });
-                    setProjectRoles((prev) => ({ ...prev, [saved.agentId]: saved }));
-                    notify(`Saved role "${saved.roleFlag}" for project "${activeProject?.name ?? ""}"`);
-                  }}
-                  onClearRole={async (agentId) => {
-                    if (!activeProjectId) return;
-                    await api.deleteProjectRole(activeProjectId, agentId);
-                    setProjectRoles(({ [agentId]: _removed, ...rest }) => rest);
-                    notify("Role cleared. The Manager can now suggest one.");
-                  }}
-                  onOpenRoster={() => setMainView("roster")}
+                  onRoomSaved={(members) => setRoom({ sessionId: activeSession.id, members })}
+                  notify={notify}
                 />
               ) : (
                 <>
@@ -1326,9 +1292,12 @@ export const App: React.FC = () => {
                 <img src="/logo.png" alt="" width={56} height={56} style={{ marginBottom: 10 }} />
                 <h3 style={{ margin: "0 0 6px", color: "var(--text-0)" }}>RebuttalStudio Shared Blackboard</h3>
                 <p style={{ margin: 0, fontSize: 12 }}>
-                  Tag enabled agents (<code>@agy</code>, <code>@claude</code>, <code>@codex</code>,{" "}
-                  <code>@gemini</code>, <code>@qwen</code>) or run in parallel with scopes:{" "}
-                  <code>@claude [src/api/**] ... @codex [src/ui/**] ...</code>
+                  {readyMembers.length === 0
+                    ? "Nobody is in this room yet. Add agents in the Members tab."
+                    : `In this room: ${readyMembers.map((m) => `${m.name} (@${m.handle})`).join(", ")}. ` +
+                      (readyMembers.some((m) => m.isLead)
+                        ? "Name one to ask it directly, or just write and the lead splits the work."
+                        : "Name one to ask it directly.")}
                 </p>
               </div>
             )}
@@ -1337,7 +1306,7 @@ export const App: React.FC = () => {
               <EventCard
                 key={ev.seqId}
                 event={ev}
-                agentColor={agents.find((a) => a.id === ev.actorId)?.color}
+                agentColor={colorOf(ev.actorId)}
                 continued={
                   events[i - 1]?.actorId === ev.actorId &&
                   events[i - 1].type === ev.type &&
@@ -1356,7 +1325,7 @@ export const App: React.FC = () => {
               <LiveMessage
                 key={lane.runId}
                 lane={lane}
-                agentColor={agents.find((a) => a.id === lane.agentId)?.color}
+                agentColor={colorOf(lane.agentId)}
                 waitingForApproval={pendingApprovals.some(
                   (p) => p.agentId === lane.agentId && p.sessionId === activeSessionId
                 )}
@@ -1445,22 +1414,22 @@ export const App: React.FC = () => {
           >
             <div className="composer-bar">
               <div className="mention-chips">
-                {readyAgents.map((a) => (
+                {readyMembers.map((a) => (
                   <button
                     key={a.id}
                     className="btn btn-sm btn-ghost"
                     onClick={() => setComposerText((t) => `${t}${t && !t.endsWith(" ") ? " " : ""}@${a.handle} `)}
-                    title={`Insert @${a.handle} to address ${a.name} directly`}
+                    title={`${a.name}${a.role ? ` (${a.role})` : ""}: insert @${a.handle} to ask it directly`}
                   >
                     <span className="agent-dot" style={{ background: a.color }} />
                     {a.handle}
                   </button>
                 ))}
-                {readyAgents.length > 1 && (
+                {readyMembers.length > 1 && (
                   <button
                     className="btn btn-sm btn-ghost"
                     onClick={() => setComposerText((t) => `${t}${t && !t.endsWith(" ") ? " " : ""}@all `)}
-                    title={debateOn ? "Have all enabled agents debate your message" : "Dispatch to all enabled agents in parallel"}
+                    title={debateOn ? "Have everyone in this room debate your message" : "Ask everyone in this room in parallel"}
                   >
                     Everyone
                   </button>
@@ -1647,7 +1616,7 @@ export const App: React.FC = () => {
                       }
                     }
                   }}
-                  placeholder="Message your agents, or split work: @claude [src/api/**] task A @codex [src/ui/**] task B"
+                  placeholder="Message this room, or name who should answer with @"
                 />
 
                 <div className="composer-tools">
@@ -1676,7 +1645,7 @@ export const App: React.FC = () => {
                     {visibility === "private" ? <EyeOff size={13} /> : <Eye size={13} />}
                     {visibility === "private" ? "Private" : "Shared"}
                   </button>
-                  {readyAgents.length > 1 && (
+                  {readyMembers.length > 1 && (
                     <button
                       className={`btn btn-sm ${debateOn ? "btn-active" : "btn-ghost"}`}
                       aria-pressed={debateOn}
@@ -2096,17 +2065,17 @@ export const App: React.FC = () => {
                 <>
                   <div style={{ display: "flex", gap: 6 }}>
                     <select
-                      value={inspectAgentId}
+                      value={inspectedId}
                       onChange={(e) => void handleInspectContext(e.target.value)}
                       className="input"
                     >
-                      {agents.map((a) => (
-                        <option key={a.id} value={a.id}>
-                          {a.name} ({a.driver.toUpperCase()})
+                      {readyMembers.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.name} (@{m.handle})
                         </option>
                       ))}
                     </select>
-                    <button className="btn btn-sm" onClick={() => void handleInspectContext(inspectAgentId)}>
+                    <button className="btn btn-sm" onClick={() => void handleInspectContext(inspectedId)}>
                       Refresh
                     </button>
                   </div>
@@ -2126,10 +2095,19 @@ export const App: React.FC = () => {
         <FileViewer file={openFile} sessionId={activeSessionId} onClose={() => setOpenFile(null)} />
       )}
 
+      {projectSetup && (
+        <ProjectSetupModal
+          project={projectSetup.project}
+          initialMembers={projectSetup.members}
+          agents={agents}
+          readyAgents={readyAgents}
+          onDone={(members) => handleProjectSetup(projectSetup.project, members)}
+        />
+      )}
+
       {editingAgent !== null && (
         <AgentModal
           initial={editingAgent === "new" ? undefined : editingAgent}
-          projectRole={editingAgent === "new" ? undefined : projectRoles[editingAgent.id]}
           onClose={() => setEditingAgent(null)}
           onSave={handleSaveAgent}
         />
