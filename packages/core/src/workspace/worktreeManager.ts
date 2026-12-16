@@ -9,10 +9,15 @@ import type { WorktreeInfo } from "@hivemind/shared";
 const execFileAsync = promisify(execFile);
 const SNAPSHOT_MESSAGE = "hivemind: uncommitted changes when the agent started";
 
-export async function runGit(cwd: string, args: string[], env?: NodeJS.ProcessEnv): Promise<string> {
+export async function runGit(
+  cwd: string,
+  args: string[],
+  env?: NodeJS.ProcessEnv,
+  timeout = 20_000
+): Promise<string> {
   const { stdout } = await execFileAsync("git", args, {
     cwd,
-    timeout: 20_000,
+    timeout,
     maxBuffer: 64 * 1024 * 1024,
     env: { ...process.env, ...env },
   });

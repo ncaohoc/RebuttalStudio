@@ -1,4 +1,4 @@
-import type { AgentConfig, QuotaWindow, SkillSummary, UsageSample } from "@hivemind/shared";
+import type { AgentConfig, GitPermission, QuotaWindow, SkillSummary, UsageSample } from "@hivemind/shared";
 import type { ApprovalGate } from "../capabilities/approvalGate.js";
 import type { SharedMcpHost } from "../capabilities/mcpHost.js";
 import type { CompiledApiPrompt, CompiledCliDelta } from "../compiler/contextCompiler.js";
@@ -44,6 +44,7 @@ export interface CliRunContext {
   workspacePath: string;
   cliSessionId?: string;
   readOnly?: boolean; // Run with the CLI's own flags that prevent file edits (claude, agy, codex)
+  gitPermission?: GitPermission; // Git commands allowed without asking; default "view"
   signal?: AbortSignal;
   callbacks: DriverCallbacks;
 }

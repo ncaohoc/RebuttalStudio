@@ -1151,3 +1151,95 @@ button.file-chip:hover {
     transition: none !important;
   }
 }
+
+/* --- Git status and pull requests --- */
+.badge-failed {
+  background: rgba(244, 63, 94, 0.16);
+  color: var(--rose);
+}
+
+.badge-neutral {
+  background: var(--bg-3);
+  color: var(--text-1);
+}
+
+.git-branch {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.git-distance,
+.git-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+
+.git-distance {
+  flex-wrap: nowrap;
+  flex-shrink: 0;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--text-2);
+}
+
+.git-distance > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.git-distance > .git-behind {
+  color: var(--amber);
+  font-weight: 600;
+}
+
+.git-actions {
+  margin-top: 6px;
+}
+
+.git-message {
+  margin: 6px 0 0;
+  max-height: 160px;
+  overflow: auto;
+  font-size: 11px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--text-1);
+}
+
+.git-message.failed {
+  color: var(--rose);
+}
+
+.git-pr-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.git-pr-list {
+  flex-shrink: 0;
+  max-height: 45vh;
+  overflow-y: auto;
+}
+
+.git-pr {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  color: var(--text-0);
+  text-decoration: none;
+}
+
+.git-pr:hover {
+  border-color: var(--cyan);
+}
+
+.git-permission-note {
+  max-width: 280px;
+  margin: 4px 2px 0;
+}

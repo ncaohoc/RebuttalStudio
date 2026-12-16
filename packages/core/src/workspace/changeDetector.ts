@@ -26,22 +26,31 @@ export async function takeWorkspaceSnapshot(cwd: string): Promise<WorkspaceSnaps
   }
 }
 
-/** Files added, edited or deleted since `before`, whether or not they were committed meanwhile. */
-export async function listChangedSince(cwd: string, before: WorkspaceSnapshot | null): Promise<string[]> {
+/**
+ * Files added, edited or deleted since `before`, whether or not they were committed meanwhile.
+ * With `ignoreCommitted`, changes that arrived through Git itself (a pull, commit or branch switch) are left out.
+ */
+export async function listChangedSince(
+  cwd: string,
+  before: WorkspaceSnapshot | null,
+  ignoreCommitted = false
+): Promise<string[]> {
   const after = before && (await takeWorkspaceSnapshot(cwd));
   if (!before || !after) return [];
   const changed = new Set<string>();
-  for (const [file, signature] of after.dirty) {
-    if (before.dirty.get(file) !== signature) changed.add(file);
-  }
-  for (const file of before.dirty.keys()) {
-    if (!after.dirty.has(file)) changed.add(file);
-  }
+  const committed = new Set<string>();
   if (before.head && before.head !== after.head) {
     const diff = await runGit(cwd, [
       "diff", "--name-only", "-z", "--no-renames", "--relative", before.head, after.head,
     ]);
-    for (const file of diff.split("\0").filter(Boolean)) changed.add(file);
+    for (const file of diff.split("\0").filter(Boolean)) committed.add(file);
   }
+  for (const [file, signature] of after.dirty) {
+    if (before.dirty.get(file) !== signature) changed.add(file);
+  }
+  for (const file of before.dirty.keys()) {
+    if (!after.dirty.has(file) && !(ignoreCommitted && committed.has(file))) changed.add(file);
+  }
+  if (!ignoreCommitted) for (const file of committed) changed.add(file);
   return Array.from(changed).sort();
 }

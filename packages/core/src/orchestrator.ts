@@ -7,6 +7,9 @@ import type {
   AgentRuntimeState,
   AgentUsageSummary,
   ApprovalPolicy,
+  GitPermission,
+  GitStatus,
+  PullRequestList,
   ApprovalRequest,
   CanonicalEvent,
   DebateTurn,
@@ -46,6 +49,8 @@ import {
 } from "./drivers/agentDoctor.js";
 import { runApiAgent } from "./drivers/apiDriver.js";
 import { enforcesReadOnly, runCliAgent } from "./drivers/cliDriver.js";
+import { describeGitPermission, effectiveGitPermission } from "./drivers/gitPermissions.js";
+import { getGitStatus, listPullRequests, syncWithRemote } from "./workspace/gitStatus.js";
 import { runMcpAgent } from "./drivers/mcpDriver.js";
 import type { DriverResult } from "./drivers/types.js";
 import { EventStore } from "./store/eventStore.js";
@@ -151,6 +156,7 @@ export class HiveOrchestrator extends EventEmitter {
   public readonly lockManager: LockManager;
   public readonly mcpHost: SharedMcpHost;
   public readonly approvalGate: ApprovalGate;
+  private gitPermission: GitPermission = "view";
   private runtimeStates = new Map<string, AgentRuntimeState>();
   private availabilityMap = new Map<string, AgentAvailability>();
   private activeRuns = new Map<string, AbortController>();
@@ -535,12 +541,37 @@ export class HiveOrchestrator extends EventEmitter {
     this.approvalGate.setPolicy(policy);
   }
 
+  getGitPermission(): GitPermission {
+    return this.gitPermission;
+  }
+
+  setGitPermission(level: GitPermission): void {
+    this.gitPermission = level;
+  }
+
   listPendingApprovals(): ApprovalRequest[] {
     return this.approvalGate.listPending();
   }
 
   resolveApproval(id: string, approved: boolean): ApprovalRequest | null {
     return this.approvalGate.resolve(id, approved);
+  }
+
+  async getSessionGitStatus(sessionId: string): Promise<GitStatus | null> {
+    const session = this.store.getSession(sessionId);
+    return session ? getGitStatus(session.workspacePath) : null;
+  }
+
+  async syncSessionGit(sessionId: string, action: "fetch" | "pull"): Promise<{ ok: boolean; output: string }> {
+    const session = this.store.getSession(sessionId);
+    if (!session) throw new Error("Session not found");
+    return syncWithRemote(session.workspacePath, action);
+  }
+
+  async listSessionPullRequests(sessionId: string): Promise<PullRequestList> {
+    const session = this.store.getSession(sessionId);
+    if (!session) return { pullRequests: [] };
+    return listPullRequests(session.workspacePath);
   }
 
   async listSessionWorktrees(sessionId: string): Promise<WorktreeInfo[]> {
@@ -973,6 +1004,9 @@ export class HiveOrchestrator extends EventEmitter {
       const effectiveDriver = this.resolveDriver(agent, transport);
       const readOnly =
         Boolean(debate) || (effectiveDriver !== "api" && this.approvalGate.getPolicy() === "ask");
+      const gitPermission = debate ? "view" : this.gitPermission;
+      const gitAllowed =
+        effectiveDriver === "cli" && effectiveGitPermission(agent, gitPermission, readOnly) !== "view";
       const attachedPaths = filterVisibleEvents(events, agent.id, snapshotSeqId)
         .filter((e) => e.actorId === "user")
         .flatMap((e) => e.metadata?.attachments?.map((a) => a.path) ?? []);
@@ -1096,6 +1130,7 @@ export class HiveOrchestrator extends EventEmitter {
                 projectRoles,
                 includeSnapshotEvent,
                 readOnly: readOnly && !debate, // debate prompts state their own read-only rule
+                gitNote: debate ? undefined : describeGitPermission(agent, gitPermission, readOnly),
               });
               return runCliAgent({
                 agent: effectiveAgent,
@@ -1103,6 +1138,7 @@ export class HiveOrchestrator extends EventEmitter {
                 workspacePath: executionPath,
                 cliSessionId: isolatedRun ? undefined : cursor.cliSessionId,
                 readOnly,
+                gitPermission,
                 signal: abortCtrl.signal,
                 callbacks,
               });
@@ -1115,7 +1151,7 @@ export class HiveOrchestrator extends EventEmitter {
       } finally {
         // Also after a failed or stopped run, which may have edited files too
         if (before) {
-          changedFiles = await listChangedSince(executionPath, before).catch(() => []);
+          changedFiles = await listChangedSince(executionPath, before, readOnly && gitAllowed).catch(() => []);
           this.reportUnexpectedChanges({ session, agent, changed: changedFiles, scopes, readOnly, debate, visibility });
         }
       }

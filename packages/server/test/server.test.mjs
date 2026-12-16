@@ -119,3 +119,16 @@ test("the web client can clear a project role", async (t) => {
   assert.equal((await api.deleteProjectRole(projectId, "claude-cli")).ok, true);
   assert.deepEqual((await api.listProjectRoles(projectId)).roles, []);
 });
+
+test("Git status and permission are served, and unknown values are refused", async (t) => {
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (url, init) => realFetch(`http://${local}${url}`, init);
+  t.after(() => (globalThis.fetch = realFetch));
+  assert.equal((await api.getGitStatus(session.id)).status, null); // the workspace is not a repository
+  assert.equal((await api.getApprovals()).gitPermission, "view");
+  await api.setGitPermission("sync");
+  assert.equal((await api.getApprovals()).gitPermission, "sync");
+  await assert.rejects(api.setGitPermission("everything"), /400/);
+  assert.equal((await api.syncGit(session.id, "pull")).ok, false);
+  assert.ok((await api.listPullRequests(session.id)).error);
+});

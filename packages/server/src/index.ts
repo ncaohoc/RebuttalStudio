@@ -10,6 +10,7 @@ import type {
   AgentConfig,
   ApprovalPolicy,
   EventVisibility,
+  GitPermission,
   ImportExternalReplyRequest,
   McpServerConfig,
   SendMessageRequest,
@@ -322,7 +323,15 @@ export async function startHiveServer(options: StartServerOptions = {}) {
   app.get("/api/approvals", async () => ({
     policy: orchestrator.getApprovalPolicy(),
     pending: orchestrator.listPendingApprovals(),
+    gitPermission: orchestrator.getGitPermission(),
   }));
+
+  app.patch<{ Body: { level: GitPermission } }>("/api/approvals/git", async (req, reply) => {
+    const level = req.body?.level;
+    if (!["view", "sync", "full"].includes(level)) return reply.code(400).send({ error: "Unknown Git permission" });
+    orchestrator.setGitPermission(level);
+    return { level };
+  });
 
   app.patch<{ Body: { policy: ApprovalPolicy } }>("/api/approvals/policy", async (req) => {
     orchestrator.setApprovalPolicy(req.body.policy);
@@ -419,6 +428,21 @@ export async function startHiveServer(options: StartServerOptions = {}) {
         .send(fs.createReadStream(target));
     }
   );
+
+  // --- Git status, pull requests, fetch and pull ---
+  app.get<{ Params: { id: string } }>("/api/sessions/:id/git", async (req) => ({
+    status: await orchestrator.getSessionGitStatus(req.params.id),
+  }));
+
+  app.get<{ Params: { id: string } }>("/api/sessions/:id/git/pull-requests", async (req) =>
+    orchestrator.listSessionPullRequests(req.params.id)
+  );
+
+  app.post<{ Params: { id: string; action: string } }>("/api/sessions/:id/git/:action", async (req, reply) => {
+    const { id, action } = req.params;
+    if (action !== "fetch" && action !== "pull") return reply.code(404).send({ error: "Unknown Git action" });
+    return orchestrator.syncSessionGit(id, action);
+  });
 
   // --- Git Worktrees & Diff/Merge (Phase 3) ---
   app.get<{ Params: { id: string } }>("/api/sessions/:id/worktrees", async (req) => ({

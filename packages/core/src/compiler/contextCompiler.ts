@@ -196,6 +196,7 @@ export function compileDeltaForCliAgent(params: {
   managerWorkers?: AgentConfig[];
   projectRoles?: ProjectAgentRole[];
   readOnly?: boolean;
+  gitNote?: string; // What this run may do with Git
 }): CompiledCliDelta {
   const allVisible = filterVisibleEvents(params.events, params.agent.id, params.snapshotSeqId);
 
@@ -253,9 +254,11 @@ export function compileDeltaForCliAgent(params: {
 
   if (params.readOnly) {
     sections.push(
-      `[READ-ONLY RUN]: The user has not allowed file changes. Do not edit files or run commands that change them. Answer directly; if changes are needed, describe them and mention that switching "Ask first" to "Auto-approve" lets you apply them.`
+      `[READ-ONLY RUN]: The user has not allowed file changes. Do not edit files or run commands that change them, apart from Git commands allowed below. Answer directly; if changes are needed, describe them and mention that switching "Ask first" to "Auto-approve" lets you apply them.`
     );
   }
+
+  if (params.gitNote) sections.push(params.gitNote);
 
   if (params.managerWorkers && params.managerWorkers.length > 0) {
     sections.push(buildManagerDelegationAppendix(params.managerWorkers, params.projectRoles));

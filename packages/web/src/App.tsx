@@ -14,6 +14,7 @@ import {
   FolderOpen,
   FolderPlus,
   GitBranch,
+  GitPullRequest,
   Globe,
   MessageCircle,
   MessageSquare,
@@ -49,6 +50,7 @@ import type {
   EffortLevel,
   EventVisibility,
   FileLockInfo,
+  GitPermission,
   McpServerStatus,
   ProjectAgentRole,
   ProjectInfo,
@@ -62,6 +64,7 @@ import { AgentModal } from "./components/AgentModal";
 import { AgentRosterPage } from "./components/AgentRosterPage";
 import { EventCard } from "./components/EventCard";
 import { FileViewer } from "./components/FileViewer";
+import { GitStatusPanel } from "./components/GitStatusPanel";
 import { LiveMessage, type StreamLane } from "./components/LiveMessage";
 import { MarkdownView } from "./components/MarkdownView";
 import { PopoverMenu } from "./components/PopoverMenu";
@@ -75,6 +78,11 @@ const TerminalPanel = lazy(() => import("./components/TerminalPanel"));
 
 type MainView = "cook" | "chat-chit" | "gemini" | "roster";
 type RightTab = "usage" | "mcp" | "git" | "context";
+const GIT_LEVELS: Array<{ level: GitPermission; label: string; hint: string }> = [
+  { level: "view", label: "View only", hint: "Agents may look at Git state but not change it" },
+  { level: "sync", label: "Pull & commit", hint: "Agents may fetch, pull, create or switch branches, and commit" },
+  { level: "full", label: "Full", hint: "Also push and open pull requests on GitHub" },
+];
 const CHAT_CHIT_PROJECT_NAME = "__chat_chit__";
 
 export const App: React.FC = () => {
@@ -100,6 +108,7 @@ export const App: React.FC = () => {
   const [locks, setLocks] = useState<FileLockInfo[]>([]);
   const [mcpServers, setMcpServers] = useState<McpServerStatus[]>([]);
   const [approvalPolicy, setApprovalPolicy] = useState<ApprovalPolicy>("ask");
+  const [gitPermission, setGitPermission] = useState<GitPermission>("view");
   const [pendingApprovals, setPendingApprovals] = useState<ApprovalRequest[]>([]);
   const [worktrees, setWorktrees] = useState<WorktreeInfo[]>([]);
   const [selectedDiff, setSelectedDiff] = useState<string>("");
@@ -220,7 +229,7 @@ export const App: React.FC = () => {
         { agents: aList, states, availability },
         { locks: lList },
         { servers: mList },
-        { policy, pending },
+        { policy, pending, gitPermission: gitLevel },
       ] = await Promise.all([
         api.listProjects(),
         api.listAgents(),
@@ -287,6 +296,7 @@ export const App: React.FC = () => {
       setLocks(lList);
       setMcpServers(mList);
       setApprovalPolicy(policy);
+      setGitPermission(gitLevel);
       setPendingApprovals(pending);
     })().catch((err) => console.error("Bootstrap error:", err));
   }, []);
@@ -1686,6 +1696,38 @@ export const App: React.FC = () => {
                     <ShieldAlert size={13} /> {approvalPolicy === "ask" ? "Ask first" : "Auto-approve"}
                   </button>
                   <PopoverMenu
+                    title="What CLI agents may do with Git without asking"
+                    active={gitPermission !== "view"}
+                    label={
+                      <>
+                        <GitPullRequest size={13} /> Git: {GIT_LEVELS.find((g) => g.level === gitPermission)?.label}
+                      </>
+                    }
+                  >
+                    <div className="popover-label">Agents may use Git to</div>
+                    <div className="driver-toggle">
+                      {GIT_LEVELS.map(({ level, label, hint }) => (
+                        <button
+                          key={level}
+                          type="button"
+                          className={gitPermission === level ? "active-cli" : ""}
+                          aria-pressed={gitPermission === level}
+                          title={hint}
+                          onClick={async () => {
+                            await api.setGitPermission(level);
+                            setGitPermission(level);
+                          }}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                    <p className="muted git-permission-note">
+                      {GIT_LEVELS.find((g) => g.level === gitPermission)?.hint}. Works with Claude Code, and with
+                      Antigravity when Auto-approve is on. Force pushes and merging pull requests are never included.
+                    </p>
+                  </PopoverMenu>
+                  <PopoverMenu
                     title="Debate rounds, transport, compact context and Gemini Web"
                     label={
                       <>
@@ -1809,7 +1851,7 @@ export const App: React.FC = () => {
                       setRightTab("git");
                       void refreshWorktrees();
                     }}
-                    title="Parallel Git Worktrees, Diff viewer, and 1-click Merge"
+                    title="Branch status, pull requests and parallel worktrees"
                   >
                     <GitBranch size={12} /> Git{worktrees.length > 0 && ` (${worktrees.length})`}
                   </button>
@@ -1929,6 +1971,12 @@ export const App: React.FC = () => {
 
               {rightTab === "git" && (
                 <>
+                  <GitStatusPanel
+                    key={activeSessionId}
+                    sessionId={activeSessionId}
+                    agentsWorking={Object.values(agentStates).some((s) => s.status === "working")}
+                    nowMs={nowMs}
+                  />
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
                     <span style={{ fontSize: 11, color: "var(--text-2)" }}>
                       Git Worktrees & Locks ({locks.length} active locks)

@@ -33,8 +33,23 @@ The button under the message box controls this. It returns to **Ask first** each
 
 Limits to know about:
 
-- In Auto-approve, Claude Code and Antigravity can edit files, but their own settings may still refuse shell commands. Run those in the built-in terminal.
+- In Auto-approve, Claude Code and Antigravity can edit files, but their own settings may still refuse shell commands. Allow Git with the **Git** button (below); run other commands in the built-in terminal.
 - Read-only is enforced for Claude Code, Antigravity and Codex. The Codex flags have not been tested against a real Codex CLI yet. Gemini CLI, Qwen Code and custom CLIs are only *asked* not to edit, in debates too, and the studio warns you if files change anyway.
+
+### Git and pull requests
+
+The **Git** button next to it lets agents run Git commands without asking. It returns to **View only** each time the app starts.
+
+| Level | Agents may |
+| --- | --- |
+| **View only** (default) | Look at Git state |
+| **Pull & commit** | Also fetch, pull, create or switch branches, and commit |
+| **Full** | Also push and open pull requests |
+
+- Works with Claude Code (also in Ask first) and with Antigravity in Auto-approve. Other CLIs do not get Git permission from this button.
+- No level includes force pushes, deleting remote branches, hard resets or merging pull requests. These rules guard against mistakes; they are not a sandbox.
+- An agent in its own worktree pulls into that worktree, not your project folder.
+- The Git tab shows your branch, how far it is behind or ahead, uncommitted files, and the 30 newest pull requests with their state and CI result. **Pull** there is fast-forward only. Pull requests need [GitHub CLI](https://cli.github.com), signed in with `gh auth login`.
 
 ## Install on Windows
 

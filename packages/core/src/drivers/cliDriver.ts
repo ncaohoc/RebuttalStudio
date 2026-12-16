@@ -5,6 +5,7 @@ import spawn from "cross-spawn";
 import type { AgentConfig, QuotaWindow, UsageSample } from "@hivemind/shared";
 import { describeToolUse } from "./activity.js";
 import { resolveCliExecutable } from "./agentDoctor.js";
+import { gitPermissionArgs } from "./gitPermissions.js";
 import type { CliRunContext, DriverResult } from "./types.js";
 
 const SAFE_MODEL_RE = /^[\w.:/@-]+$/;
@@ -49,13 +50,16 @@ export function enforcesReadOnly(agent: AgentConfig): boolean {
 function permissionAndUserArgs(ctx: CliRunContext): string[] {
   const own = ctx.agent.cliArgs ?? [];
   const flags = PERMISSION_ARGS[ctx.agent.cliPreset ?? "custom"];
-  if (!ctx.readOnly) return own.some((a) => PERMISSION_FLAG_RE.test(a)) ? own : [...flags.edit, ...own];
+  const gitFlags = gitPermissionArgs(ctx.agent, ctx.gitPermission ?? "view", Boolean(ctx.readOnly));
+  if (!ctx.readOnly) {
+    return [...(own.some((a) => PERMISSION_FLAG_RE.test(a)) ? [] : flags.edit), ...gitFlags, ...own];
+  }
   let dropping = false;
   const safe = own.filter((a) => {
     if (a.startsWith("-")) dropping = PERMISSION_FLAG_RE.test(a); // also drops the values that follow
     return !dropping;
   });
-  return [...flags.readOnly, ...safe];
+  return [...flags.readOnly, ...gitFlags, ...safe];
 }
 
 function buildCliInvocation(ctx: CliRunContext): { command: string; args: string[] } {

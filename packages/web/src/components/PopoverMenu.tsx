@@ -3,11 +3,12 @@ import React, { useRef } from "react";
 interface Props {
   label: React.ReactNode;
   title: string;
+  active?: boolean; // Highlights the button when a non-default choice is in effect
   children: React.ReactNode;
 }
 
 /** Small disclosure menu that opens upwards and closes on Escape, outside click or focus loss. */
-export const PopoverMenu: React.FC<Props> = ({ label, title, children }) => {
+export const PopoverMenu: React.FC<Props> = ({ label, title, active, children }) => {
   const ref = useRef<HTMLDetailsElement>(null);
   const close = () => {
     if (ref.current) ref.current.open = false;
@@ -25,7 +26,7 @@ export const PopoverMenu: React.FC<Props> = ({ label, title, children }) => {
         ref.current?.querySelector("summary")?.focus();
       }}
     >
-      <summary className="btn btn-sm btn-ghost" title={title}>
+      <summary className={`btn btn-sm ${active ? "btn-warn" : "btn-ghost"}`} title={title}>
         {label}
       </summary>
       <div className="popover-panel" tabIndex={-1}>

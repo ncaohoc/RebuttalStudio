@@ -54,6 +54,8 @@ export type EffortLevel = "low" | "medium" | "high";
 export type ApiProvider = "openai" | "anthropic" | "gemini" | "openai-compatible";
 export type CliPreset = "claude" | "codex" | "gemini" | "qwen" | "agy" | "custom";
 export type ApprovalPolicy = "auto" | "ask";
+/** What CLI agents may do with Git: only look, also pull and commit, or also push and open pull requests. */
+export type GitPermission = "view" | "sync" | "full";
 
 export interface AgentConfig {
   id: string;
@@ -263,6 +265,32 @@ export interface WorktreeInfo {
   head: string;
   isMain: boolean;
   changedFiles: number;
+}
+
+export interface GitStatus {
+  branch: string; // "(detached)" when no branch is checked out
+  upstream?: string;
+  ahead?: number; // Absent without an upstream branch
+  behind?: number;
+  changed: number; // Tracked files with uncommitted changes
+  untracked: number;
+  conflicted: number;
+  lastFetchAt?: string;
+}
+
+export interface PullRequestInfo {
+  number: number;
+  title: string;
+  url: string;
+  branch: string;
+  author: string;
+  status: "merged" | "closed" | "draft" | "changes_requested" | "approved" | "review_required" | "open";
+  checks?: "passed" | "failed" | "pending";
+}
+
+export interface PullRequestList {
+  pullRequests: PullRequestInfo[];
+  error?: string; // Why the list could not be loaded, ready to show
 }
 
 export interface SendMessageRequest {

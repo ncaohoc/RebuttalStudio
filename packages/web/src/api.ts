@@ -9,10 +9,13 @@ import type {
   CanonicalEvent,
   EventVisibility,
   FileLockInfo,
+  GitPermission,
+  GitStatus,
   McpServerConfig,
   McpServerStatus,
   ProjectAgentRole,
   ProjectInfo,
+  PullRequestList,
   SendMessageRequest,
   SessionInfo,
   SkillSummary,
@@ -192,7 +195,12 @@ export const api = {
 
   // Approvals
   getApprovals: () =>
-    jsonFetch<{ policy: ApprovalPolicy; pending: ApprovalRequest[] }>("/api/approvals"),
+    jsonFetch<{ policy: ApprovalPolicy; pending: ApprovalRequest[]; gitPermission: GitPermission }>("/api/approvals"),
+  setGitPermission: (level: GitPermission) =>
+    jsonFetch<{ level: GitPermission }>("/api/approvals/git", {
+      method: "PATCH",
+      body: JSON.stringify({ level }),
+    }),
   setApprovalPolicy: (policy: ApprovalPolicy) =>
     jsonFetch<{ policy: ApprovalPolicy }>("/api/approvals/policy", {
       method: "PATCH",
@@ -223,6 +231,17 @@ export const api = {
 
   rawFileUrl: (sessionId: string, filePath: string) =>
     `/api/sessions/${encodeURIComponent(sessionId)}/fs/raw?path=${encodeURIComponent(filePath)}`,
+
+  // Git
+  getGitStatus: (sessionId: string) =>
+    jsonFetch<{ status: GitStatus | null }>(`/api/sessions/${sessionId}/git`),
+  listPullRequests: (sessionId: string) =>
+    jsonFetch<PullRequestList>(`/api/sessions/${sessionId}/git/pull-requests`),
+  syncGit: (sessionId: string, action: "fetch" | "pull") =>
+    jsonFetch<{ ok: boolean; output: string }>(`/api/sessions/${sessionId}/git/${action}`, {
+      method: "POST",
+      body: JSON.stringify({}),
+    }),
 
   // Worktrees
   listWorktrees: (sessionId: string) =>

@@ -13,7 +13,7 @@ for await (const c of process.stdin.setEncoding("utf8")) prompt += c;
 const name = process.argv[2];
 fs.appendFileSync(new URL("./log.ndjson", import.meta.url), JSON.stringify({ name, prompt, cwd: process.cwd() }) + "\\n");
 const act = new URL("./act.mjs", import.meta.url);
-if (fs.existsSync(act)) (await import(act.href)).default(name);
+if (fs.existsSync(act)) await (await import(act.href)).default(name);
 console.log("done");
 `;
 
@@ -22,7 +22,7 @@ async function setupClis(t, { act, names = ["one"], policy = "auto", preset = "c
   const { dir, orchestrator, session } = ctx;
   const bin = path.join(dir, "bin");
   const cliCommand = makeFakeCli(bin, "acting", ACTING_CLI);
-  if (act) fs.writeFileSync(path.join(bin, "act.mjs"), `import fs from "node:fs"; export default (name) => { ${act} }`);
+  if (act) fs.writeFileSync(path.join(bin, "act.mjs"), `import fs from "node:fs"; export default async (name) => { ${act} }`);
   for (const name of names) {
     const base = { id: name, name, handle: name, color: "#fff", enabled: true, driver: "cli" };
     await orchestrator.upsertAgent({ ...base, cliPreset: preset, cliCommand, cliArgs: [name] });
@@ -149,4 +149,20 @@ test("files an agent creates or links to are attached to its reply for preview",
   const found = collectOutputFiles({ text, cwd: workspace, workspacePath: workspace });
   assert.deepEqual(found.map((f) => f.name), ["a.txt", "chart.png"]);
   assert.ok(fs.existsSync(path.join(dir, "outside.png")));
+});
+
+test("the prompt states the Git permission, and pulled files raise no read-only warning", async (t) => {
+  const { workspace, orchestrator, send, warnings, calls } = await setupClis(t, {
+    policy: "ask",
+    preset: "claude",
+    act: `fs.appendFileSync("src/a.txt", "new"); (await import("node:child_process")).execSync("git -c user.name=t -c user.email=t@t commit -qam x");`,
+  });
+  initRepo(workspace, repoFiles);
+  orchestrator.setGitPermission("sync");
+  await send("@one go");
+  assert.match(calls()[0].prompt, /\[GIT\]: The user allows you to fetch, pull/);
+  assert.deepEqual(warnings(), []);
+  orchestrator.setGitPermission("view");
+  await send("@one go");
+  assert.match(calls()[1].prompt, /"Git" button/);
 });
