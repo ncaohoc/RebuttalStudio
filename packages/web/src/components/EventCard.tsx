@@ -9,6 +9,7 @@ import { QuestionCard } from "./QuestionCard";
 interface Props {
   event: CanonicalEvent;
   agentColor?: string;
+  avatar?: number;
   continued: boolean; // follows another message by the same sender
   onToggleVisibility: () => void;
   onOpenFile: (file: AttachmentInfo) => void;
@@ -94,6 +95,7 @@ const FileStrip: React.FC<{
 export const EventCard: React.FC<Props> = ({
   event,
   agentColor,
+  avatar,
   continued,
   onToggleVisibility,
   onOpenFile,
@@ -130,7 +132,7 @@ export const EventCard: React.FC<Props> = ({
 
   return (
     <article className={`chat-message ${isUser ? "user" : ""} ${continued ? "continued" : ""}`}>
-      {!isUser && (continued ? <span className="avatar-gap" /> : <Avatar name={event.actorName} color={agentColor} />)}
+      {!isUser && (continued ? <span className="avatar-gap" /> : <Avatar name={event.actorName} color={agentColor} avatar={avatar} />)}
       <div className="chat-body">
         <header className="chat-header">
           {!isUser && !continued && <strong>{event.actorName}</strong>}

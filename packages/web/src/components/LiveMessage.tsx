@@ -17,6 +17,7 @@ export interface StreamLane {
 interface Props {
   lane: StreamLane;
   agentColor?: string;
+  avatar?: number;
   waitingForApproval: boolean;
   onDismiss: () => void;
 }
@@ -29,7 +30,7 @@ function formatElapsed(ms: number): string {
 }
 
 /** An agent that is still running, shown as a participant typing in the group chat. */
-export const LiveMessage: React.FC<Props> = ({ lane, agentColor, waitingForApproval, onDismiss }) => {
+export const LiveMessage: React.FC<Props> = ({ lane, agentColor, avatar, waitingForApproval, onDismiss }) => {
   const text = lane.text.split("```hivemind-ask")[0].trim(); // shown as a form once the reply is complete
   const [now, setNow] = useState(Date.now());
   useEffect(() => {
@@ -40,7 +41,7 @@ export const LiveMessage: React.FC<Props> = ({ lane, agentColor, waitingForAppro
 
   return (
     <article className="chat-message">
-      <Avatar name={lane.agentName} color={agentColor} active={!lane.error} />
+      <Avatar name={lane.agentName} color={agentColor} avatar={avatar} active={!lane.error} />
       <div className="chat-body">
         <header className="chat-header">
           <strong>{lane.agentName}</strong>

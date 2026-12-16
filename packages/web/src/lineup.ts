@@ -1,4 +1,5 @@
 import type { AgentConfig, EffortLevel, ModelOption, RoomMember } from "@hivemind/shared";
+import { AVATAR_NAMES } from "./components/Avatar";
 
 const VENDOR_WORDS = new Set(["claude", "gemini", "models", "latest", "preview", "pro"]);
 
@@ -29,10 +30,12 @@ function suggestIdentity(agent: AgentConfig, models: ModelOption[], model: strin
 }
 
 export function newMember(agent: AgentConfig, members: RoomMember[]): RoomMember {
+  const freeAvatar = AVATAR_NAMES.findIndex((_, i) => !members.some((m) => m.avatar === i));
   return {
     id: crypto.randomUUID(),
     agentId: agent.id,
     color: "", // the server picks one that is free
+    avatar: freeAvatar >= 0 ? freeAvatar : members.length % AVATAR_NAMES.length,
     ...suggestIdentity(agent, [], undefined, members),
     isLead: members.length === 0,
   };

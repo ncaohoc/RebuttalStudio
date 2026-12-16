@@ -109,6 +109,7 @@ export interface RoomMember {
   name: string;
   handle: string; // Unique in the room, for @mentions
   color: string;
+  avatar?: number; // Position in the web app's avatars.webp, 0-15
   model?: string; // Empty: the agent's default
   effort?: EffortLevel;
   role?: string;

@@ -54,7 +54,7 @@ import { runApiAgent } from "./drivers/apiDriver.js";
 import { enforcesReadOnly, runCliAgent } from "./drivers/cliDriver.js";
 import { describeGitPermission, effectiveGitPermission } from "./drivers/gitPermissions.js";
 import { listModels } from "./drivers/modelCatalog.js";
-import { buildTeamNote, normalizeMembers, toMemberConfig } from "./room.js";
+import { buildTeamNote, normalizeMembers, toMemberConfig, withAvatars } from "./room.js";
 import { ASK_USER_INSTRUCTIONS, extractQuestions } from "./questions.js";
 import { getGitStatus, listPullRequests, syncWithRemote } from "./workspace/gitStatus.js";
 import { runMcpAgent } from "./drivers/mcpDriver.js";
@@ -335,7 +335,7 @@ export class HiveOrchestrator extends EventEmitter {
 
   getProjectLineup(projectId: string): Lineup {
     const saved = this.store.getLineup("projects", projectId);
-    return { members: saved ?? this.defaultMembers(projectId), custom: saved !== null };
+    return { members: withAvatars(saved ?? this.defaultMembers(projectId)), custom: saved !== null };
   }
 
   /** Applies to rooms created from now on; existing rooms keep the members they have. */
@@ -354,9 +354,9 @@ export class HiveOrchestrator extends EventEmitter {
 
   getSessionLineup(sessionId: string): Lineup {
     const saved = this.store.getLineup("sessions", sessionId);
-    if (saved) return { members: saved, custom: true };
+    if (saved) return { members: withAvatars(saved), custom: true };
     const projectId = this.store.getSession(sessionId)?.projectId;
-    return projectId ? this.getProjectLineup(projectId) : { members: this.defaultMembers(), custom: false };
+    return projectId ? this.getProjectLineup(projectId) : { members: withAvatars(this.defaultMembers()), custom: false };
   }
 
   setSessionLineup(sessionId: string, members: unknown): Lineup {

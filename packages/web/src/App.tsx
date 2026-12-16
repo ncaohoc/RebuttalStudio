@@ -64,6 +64,7 @@ import { EventCard } from "./components/EventCard";
 import { FileViewer } from "./components/FileViewer";
 import { GitStatusPanel } from "./components/GitStatusPanel";
 import { LiveMessage, type StreamLane } from "./components/LiveMessage";
+import { Avatar } from "./components/Avatar";
 import { MembersTab } from "./components/MembersTab";
 import { MarkdownView } from "./components/MarkdownView";
 import { PopoverMenu } from "./components/PopoverMenu";
@@ -222,6 +223,7 @@ export const App: React.FC = () => {
   const roomMembers = room.sessionId === activeSessionId ? room.members : [];
   const readyMembers = roomMembers.filter((m) => readyAgents.some((a) => a.id === m.agentId));
   const inspectedId = (readyMembers.find((m) => m.id === inspectAgentId) ?? readyMembers[0])?.id ?? "";
+  const avatarOf = (id: string) => roomMembers.find((m) => m.id === id)?.avatar;
   const colorOf = (id: string) => (roomMembers.find((m) => m.id === id) ?? agents.find((a) => a.id === id))?.color;
 
   const notify = (msg: string) => {
@@ -1307,6 +1309,7 @@ export const App: React.FC = () => {
                 key={ev.seqId}
                 event={ev}
                 agentColor={colorOf(ev.actorId)}
+                avatar={avatarOf(ev.actorId)}
                 continued={
                   events[i - 1]?.actorId === ev.actorId &&
                   events[i - 1].type === ev.type &&
@@ -1326,6 +1329,7 @@ export const App: React.FC = () => {
                 key={lane.runId}
                 lane={lane}
                 agentColor={colorOf(lane.agentId)}
+                avatar={avatarOf(lane.agentId)}
                 waitingForApproval={pendingApprovals.some(
                   (p) => p.agentId === lane.agentId && p.sessionId === activeSessionId
                 )}
@@ -1421,7 +1425,7 @@ export const App: React.FC = () => {
                     onClick={() => setComposerText((t) => `${t}${t && !t.endsWith(" ") ? " " : ""}@${a.handle} `)}
                     title={`${a.name}${a.role ? ` (${a.role})` : ""}: insert @${a.handle} to ask it directly`}
                   >
-                    <span className="agent-dot" style={{ background: a.color }} />
+                    <Avatar name={a.name} color={a.color} avatar={a.avatar} />
                     {a.handle}
                   </button>
                 ))}

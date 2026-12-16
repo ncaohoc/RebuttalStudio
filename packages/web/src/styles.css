@@ -340,6 +340,46 @@ html, body, #root {
   font-weight: 700;
 }
 
+/* The ring keeps the member's color next to the picture */
+.avatar.picture {
+  background: url("/avatars.webp") 0 0 / 400% 400%;
+  box-shadow: 0 0 0 2px var(--avatar-color);
+}
+
+.mention-chips .avatar {
+  flex-basis: 18px;
+  height: 18px;
+  font-size: 10px;
+}
+
+.mention-chips .avatar.picture {
+  box-shadow: 0 0 0 1px var(--avatar-color);
+}
+
+.avatar-button {
+  display: flex;
+  padding: 3px;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  cursor: pointer;
+}
+
+.avatar-button .avatar {
+  flex-basis: 36px;
+  height: 36px;
+}
+
+.avatar-button:hover .avatar {
+  transform: scale(1.1);
+}
+
+.avatar-picker {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
 .avatar.active {
   outline: 2px solid var(--avatar-color);
   outline-offset: 2px;

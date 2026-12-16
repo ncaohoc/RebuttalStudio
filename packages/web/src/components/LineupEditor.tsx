@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { Crown, Plus, Trash2 } from "lucide-react";
 import type { AgentConfig, EffortLevel, ModelOption, RoomMember } from "@hivemind/shared";
 import { api } from "../api";
+import { Avatar, AVATAR_NAMES } from "./Avatar";
 import { effortsOf, newMember, withModel } from "../lineup";
 
 interface MemberProps {
@@ -27,6 +28,7 @@ const MemberCard: React.FC<MemberProps> = ({
 }) => {
   const listed = !member.model || models.some((m) => m.id === member.model);
   const [typing, setTyping] = useState(false);
+  const [pickingAvatar, setPickingAvatar] = useState(false);
   // Keeps the text as typed ("src/a, "), since the list drops empty parts
   const [scopes, setScopes] = useState(member.scopes?.join(", ") ?? "");
   const efforts = effortsOf(agent, models.find((m) => m.id === member.model));
@@ -36,7 +38,16 @@ const MemberCard: React.FC<MemberProps> = ({
   return (
     <div className={`agent-card member-card ${member.isLead ? "lead" : ""}`}>
       <div className="member-identity">
-        <span className="agent-dot" style={{ background: member.color || agent?.color }} />
+        <button
+          type="button"
+          className="avatar-button"
+          aria-label={`Change the avatar of ${member.name}`}
+          aria-expanded={pickingAvatar}
+          title="Change avatar"
+          onClick={() => setPickingAvatar((v) => !v)}
+        >
+          <Avatar name={member.name} color={member.color || agent?.color} avatar={member.avatar} />
+        </button>
         <input
           className="input member-name"
           value={member.name}
@@ -66,6 +77,26 @@ const MemberCard: React.FC<MemberProps> = ({
           <Trash2 size={12} />
         </button>
       </div>
+      {pickingAvatar && (
+        <div className="avatar-picker">
+          {AVATAR_NAMES.map((name, i) => (
+            <button
+              key={name}
+              type="button"
+              className="avatar-button"
+              aria-label={name}
+              aria-pressed={member.avatar === i}
+              title={name}
+              onClick={() => {
+                set({ avatar: i });
+                setPickingAvatar(false);
+              }}
+            >
+              <Avatar name={name} color={member.color || agent?.color} avatar={i} active={member.avatar === i} />
+            </button>
+          ))}
+        </div>
+      )}
       <div className="member-settings">
         <label className="field">
           <span>Model</span>

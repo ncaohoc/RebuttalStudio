@@ -145,3 +145,13 @@ test("agy models are grouped by effort, and a name with a level is never sent wi
   assert.equal(option(await args("gemini-4-neon"), "--effort"), "xhigh");
   assert.equal((await args("gemini-4-neon-low")).includes("--effort"), false);
 });
+
+test("every member gets its own avatar, and a chosen one is kept", () => {
+  const agents = [{ id: "fake", name: "Fake", handle: "fake", color: "#fff" }];
+  const add = (count, avatar) => Array.from({ length: count }, () => ({ agentId: "fake", avatar }));
+  const chosen = normalizeMembers([...add(1), ...add(1, 0), ...add(1, 99)], agents);
+  assert.deepEqual(chosen.map((m) => m.avatar), [1, 0, 2]);
+  const many = normalizeMembers(add(18), agents).map((m) => m.avatar);
+  assert.equal(new Set(many).size, 16);
+  assert.ok(many.every((a) => a >= 0 && a < 16));
+});
