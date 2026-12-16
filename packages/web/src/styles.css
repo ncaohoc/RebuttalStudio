@@ -326,7 +326,8 @@ html, body, #root {
 
 .avatar,
 .avatar-gap {
-  flex: 0 0 30px;
+  flex-shrink: 0;
+  width: 30px;
 }
 
 .avatar {
@@ -347,7 +348,7 @@ html, body, #root {
 }
 
 .mention-chips .avatar {
-  flex-basis: 18px;
+  width: 18px;
   height: 18px;
   font-size: 10px;
 }
@@ -366,7 +367,7 @@ html, body, #root {
 }
 
 .avatar-button .avatar {
-  flex-basis: 36px;
+  width: 36px;
   height: 36px;
 }
 
