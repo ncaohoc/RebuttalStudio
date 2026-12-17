@@ -160,3 +160,29 @@ test("a run that reports only the reset time keeps the known percentage", (t) =>
   usageTracker.saveProviderQuota("claude-cli", [{ kind: "five_hour", resetsAt }]);
   assert.equal(store.getQuotaSnapshot("claude-cli").windows[0].usedPercent, 16);
 });
+
+test("the highest limit follows the member that can read the least", async (t) => {
+  const { orchestrator, session } = setup(t);
+  const cli = (id, cliPreset, script, model) => ({
+    id, name: id, handle: id, color: "#fff", enabled: true, driver: "cli", cliPreset, model,
+    cliCommand: makeFakeCli(path.join(session.workspacePath, "..", "bin"), id, script),
+  });
+  const claudeReply = JSON.stringify({
+    type: "result", session_id: "s", result: "ok",
+    modelUsage: {
+      small: { contextWindow: 200_000, cacheReadInputTokens: 5 },
+      main: { contextWindow: 1_000_000, cacheReadInputTokens: 900 },
+    },
+  });
+  assert.equal(orchestrator.getRoomContext(session.id), undefined);
+  await orchestrator.upsertAgent(cli("c", "claude", `console.log(${JSON.stringify(claudeReply)})`));
+  // Not reported yet: the standard size of Claude models
+  assert.deepEqual(orchestrator.getRoomContext(session.id), { handle: "c", window: 200_000, maxLimit: 160_000 });
+
+  await orchestrator.sendMessage({ sessionId: session.id, content: "hi" });
+  await waitFor(() => orchestrator.getRoomContext(session.id).window === 1_000_000, "reported size");
+  assert.equal(orchestrator.getRoomContext(session.id).maxLimit, 800_000);
+
+  await orchestrator.upsertAgent(cli("g", "agy", ""));
+  assert.deepEqual(orchestrator.getRoomContext(session.id), { handle: "g", window: 256_000, maxLimit: 200_000 });
+});

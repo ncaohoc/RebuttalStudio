@@ -17,6 +17,7 @@ import type {
   ModelOption,
   ProjectInfo,
   PullRequestList,
+  RoomContextInfo,
   RoomMember,
   SendMessageRequest,
   SessionInfo,
@@ -100,6 +101,8 @@ export const api = {
       method: "PATCH",
       body: JSON.stringify({ workspacePath }),
     }),
+  getRoomContext: (sessionId: string) =>
+    jsonFetch<{ context: RoomContextInfo | null }>(`/api/sessions/${sessionId}/context`),
   compactSession: (sessionId: string) =>
     jsonFetch<{ event: CanonicalEvent }>(`/api/sessions/${sessionId}/compact`, {
       method: "POST",

@@ -20,6 +20,7 @@ export interface DriverResult {
   cliSessionId?: string;
   filesChanged?: string[];
   quotaWindows?: QuotaWindow[];
+  contextWindow?: number; // Tokens the model can read at once, when the CLI reports it
 }
 
 export interface ApiRunContext {

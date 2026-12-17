@@ -9,7 +9,7 @@ interface Props {
 
 /**
  * Lightweight, zero-dependency Markdown renderer for fenced code blocks,
- * inline code, links, bold text, and paragraphs.
+ * inline code, links, headings, bold and italic text, and paragraphs.
  */
 export const MarkdownView: React.FC<Props> = ({ content, findFile, onOpenFile }) => {
   const blocks: Array<{ type: "code" | "text"; lang?: string; body: string }> = [];
@@ -34,7 +34,7 @@ export const MarkdownView: React.FC<Props> = ({ content, findFile, onOpenFile })
   }
 
   const renderInline = (text: string): React.ReactNode[] => {
-    const parts = text.split(/(`[^`]+`|\*\*[^*]+\*\*|!?\[[^\]\n]*\]\([^)\n]+\))/g);
+    const parts = text.split(/(^#{1,6} .+$|`[^`]+`|\*\*[^*]+\*\*|(?<![\w*])\*(?! )[^*\n]+(?<! )\*(?![\w*])|!?\[[^\]\n]*\]\([^)\n]+\))/gm);
     return parts.map((p, idx) => {
       if (p.startsWith("`") && p.endsWith("`") && p.length > 2) {
         return (
@@ -53,6 +53,9 @@ export const MarkdownView: React.FC<Props> = ({ content, findFile, onOpenFile })
           </code>
         );
       }
+      const heading = p.match(/^#{1,6} (.+)$/);
+      if (heading) return <strong key={idx}>{renderInline(heading[1].replaceAll("**", ""))}</strong>;
+      if (/^\*[^*]+\*$/.test(p)) return <em key={idx}>{renderInline(p.slice(1, -1))}</em>;
       if (p.startsWith("**") && p.endsWith("**") && p.length > 4) {
         return <strong key={idx}>{renderInline(p.slice(2, -2))}</strong>;
       }

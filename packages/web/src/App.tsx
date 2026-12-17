@@ -51,6 +51,7 @@ import type {
   GitPermission,
   McpServerStatus,
   ProjectInfo,
+  RoomContextInfo,
   RoomMember,
   ServerWsMessage,
   SessionInfo,
@@ -85,8 +86,8 @@ const GIT_LEVELS: Array<{ level: GitPermission; label: string; hint: string }> =
   { level: "full", label: "Full", hint: "Also push and open pull requests on GitHub" },
 ];
 const NARROW_WINDOW = "(max-width: 1180px)"; // the Inspector covers the chat below this width, see styles.css
-/** Tokens at which a room is summarized; 0: never. */
-const CONTEXT_LIMITS = [0, 20_000, 50_000, 100_000, 150_000];
+const MIN_CONTEXT_LIMIT = 10_000;
+const CONTEXT_STEP = 10_000;
 const CHAT_CHIT_PROJECT_NAME = "__chat_chit__";
 
 export const App: React.FC = () => {
@@ -131,11 +132,20 @@ export const App: React.FC = () => {
     const saved = Number(localStorage.getItem("rebuttal-debate-rounds"));
     return saved >= 1 && saved <= 3 ? saved : 1;
   });
-  const [contextLimit, setContextLimit] = useState(() => {
-    const saved = localStorage.getItem("rebuttal-context-limit");
-    return saved !== null && CONTEXT_LIMITS.includes(Number(saved)) ? Number(saved) : 100_000;
+  const [autoSummary, setAutoSummary] = useState(() => localStorage.getItem("rebuttal-auto-summary") !== "off");
+  const [chosenLimit, setChosenLimit] = useState(() => {
+    const saved = Number(localStorage.getItem("rebuttal-context-limit"));
+    return saved >= MIN_CONTEXT_LIMIT ? saved : 100_000;
   });
-  useEffect(() => localStorage.setItem("rebuttal-context-limit", String(contextLimit)), [contextLimit]);
+  const [roomContext, setRoomContext] = useState<RoomContextInfo | null>(null);
+  const maxContextLimit = roomContext?.maxLimit ?? 100_000;
+  // The choice is kept for rooms whose agents can read more
+  const shownLimit = Math.min(chosenLimit, maxContextLimit);
+  const contextLimit = autoSummary ? shownLimit : 0;
+  useEffect(() => {
+    localStorage.setItem("rebuttal-auto-summary", autoSummary ? "on" : "off");
+    localStorage.setItem("rebuttal-context-limit", String(chosenLimit));
+  }, [autoSummary, chosenLimit]);
   useEffect(() => {
     localStorage.setItem("rebuttal-debate", debateOn ? "on" : "off");
     localStorage.setItem("rebuttal-debate-rounds", String(debateRounds));
@@ -238,6 +248,19 @@ export const App: React.FC = () => {
   const roomMembers = room.sessionId === activeSessionId ? room.members : [];
   const readyMembers = roomMembers.filter((m) => readyAgents.some((a) => a.id === m.agentId));
   const inspectedId = (readyMembers.find((m) => m.id === inspectAgentId) ?? readyMembers[0])?.id ?? "";
+  // Also after a reply, because Claude Code reports its model's real size with each one
+  const memberModels = readyMembers.map((m) => `${m.id}:${m.model ?? ""}`).join();
+  useEffect(() => {
+    if (!activeSessionId) return;
+    let stale = false;
+    api
+      .getRoomContext(activeSessionId)
+      .then(({ context }) => !stale && setRoomContext(context))
+      .catch(() => {}); // the last known size stays
+    return () => {
+      stale = true;
+    };
+  }, [activeSessionId, memberModels, events.length]);
   const contextTokens = useMemo(() => roomContextTokens(events), [events]);
   // With nobody named a single agent answers, which is easy to miss while the Debate button says "on"
   const soloAnswerer =
@@ -1824,21 +1847,30 @@ export const App: React.FC = () => {
                         </button>
                       ))}
                     </div>
-                    <div className="popover-label">Summarize context at (tokens)</div>
-                    <div className="driver-toggle">
-                      {CONTEXT_LIMITS.map((n) => (
-                        <button
-                          key={n}
-                          type="button"
-                          className={contextLimit === n ? "active-cli" : ""}
-                          aria-pressed={contextLimit === n}
-                          onClick={() => setContextLimit(n)}
-                          title={n ? `Summarize a room when its conversation reaches about ${n / 1000}k tokens` : "Never summarize on its own"}
-                        >
-                          {n ? `${n / 1000}k` : "Off"}
-                        </button>
-                      ))}
+                    <label className="context-limit-toggle">
+                      <input type="checkbox" checked={autoSummary} onChange={(e) => setAutoSummary(e.target.checked)} />
+                      Summarize a long conversation
+                    </label>
+                    <div className="context-limit">
+                      <input
+                        type="range"
+                        aria-label="Context limit in tokens"
+                        aria-valuetext={`${shownLimit / 1000}k tokens`}
+                        min={MIN_CONTEXT_LIMIT}
+                        max={maxContextLimit}
+                        step={CONTEXT_STEP}
+                        value={shownLimit}
+                        disabled={!autoSummary}
+                        onChange={(e) => setChosenLimit(Number(e.target.value))}
+                      />
+                      <strong>{shownLimit / 1000}k</strong>
                     </div>
+                    {roomContext && (
+                      <p className="context-limit-note">
+                        Up to {maxContextLimit / 1000}k here: @{roomContext.handle} reads the least, about{" "}
+                        {Math.round(roomContext.window / 1000)}k tokens, and 20% is kept for its own instructions and files.
+                      </p>
+                    )}
                     <div className="popover-label">Run agents via</div>
                     <div className="driver-toggle">
                       {(["auto", "cli", "mcp"] as const).map((t) => (

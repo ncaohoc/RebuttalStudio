@@ -716,6 +716,32 @@ html, body, #root {
   color: var(--text-1);
 }
 
+.context-limit-toggle,
+.context-limit {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.context-limit input {
+  flex: 1;
+  min-width: 0;
+  accent-color: var(--amber);
+}
+
+.context-limit strong {
+  min-width: 36px;
+  text-align: right;
+}
+
+.context-limit-note {
+  margin: 0;
+  max-width: 240px;
+  font-size: 11px;
+  color: var(--text-1);
+}
+
 .composer-hint {
   display: flex;
   align-items: center;

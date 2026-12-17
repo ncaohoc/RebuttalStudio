@@ -10,6 +10,7 @@ export * from "./usage/usageTracker.js";
 export * from "./usage/localCliUsageScanner.js";
 export * from "./usage/agyQuotaFetcher.js";
 export * from "./usage/claudeQuotaFetcher.js";
+export * from "./usage/contextWindow.js";
 export * from "./capabilities/skillsLoader.js";
 export * from "./capabilities/outputFiles.js";
 export * from "./capabilities/tools.js";

@@ -102,6 +102,17 @@ export const EventCard: React.FC<Props> = ({
   answered,
   onAnswer,
 }) => {
+  if (event.type === "checkpoint_summary") {
+    return (
+      <details className="chat-activity">
+        <summary>Conversation summarized. Agents continue from this summary instead of the messages above.</summary>
+        <div className="chat-note">
+          <MarkdownView content={event.content} />
+        </div>
+      </details>
+    );
+  }
+
   if (event.actorId === "system") {
     return (
       <div className={`chat-note ${event.content.startsWith("⚠") ? "warning" : ""}`}>
@@ -142,7 +153,6 @@ export const EventCard: React.FC<Props> = ({
               {debateLabel(event.metadata.debate)}
             </span>
           )}
-          {event.type === "checkpoint_summary" && <span className="badge badge-shared" title="Agents read this instead of the messages above">Summary</span>}
           {event.metadata?.worktreeBranch && (
             <span className="badge badge-cli" title="Git branch holding this agent's edits until you merge it">
               {event.metadata.worktreeBranch}

@@ -26,6 +26,7 @@ import type {
   ProjectAgentRole,
   ProjectInfo,
   QuotaWindow,
+  RoomContextInfo,
   RoomMember,
   SendMessageRequest,
   ServerWsMessage,
@@ -67,6 +68,7 @@ import type { DriverResult } from "./drivers/types.js";
 import { EventStore } from "./store/eventStore.js";
 import { fetchAgyQuota } from "./usage/agyQuotaFetcher.js";
 import { fetchClaudeQuota } from "./usage/claudeQuotaFetcher.js";
+import { contextWindowKey, contextWindowOf, maxContextLimit } from "./usage/contextWindow.js";
 import { UsageTracker } from "./usage/usageTracker.js";
 import { studioDataDir } from "./workspace/appDirs.js";
 import { listChangedSince, takeWorkspaceSnapshot } from "./workspace/changeDetector.js";
@@ -654,6 +656,17 @@ export class StudioOrchestrator extends EventEmitter {
     }
   }
 
+  /** Undefined for a room without agents. */
+  getRoomContext(sessionId: string): RoomContextInfo | undefined {
+    const [smallest] = this.getRoom(sessionId)
+      .members.map((a) => ({
+        handle: a.handle,
+        window: contextWindowOf(a, this.store.getContextWindow(contextWindowKey(a))),
+      }))
+      .sort((a, b) => a.window - b.window);
+    return smallest && { ...smallest, maxLimit: maxContextLimit(smallest.window) };
+  }
+
   private endTurn(sessionId: string, contextLimit: number): void {
     const left = (this.turnsInProgress.get(sessionId) ?? 1) - 1;
     if (left > 0) {
@@ -661,7 +674,9 @@ export class StudioOrchestrator extends EventEmitter {
       return;
     }
     this.turnsInProgress.delete(sessionId);
-    if (contextLimit > 0 && roomContextTokens(this.store.listEvents(sessionId)) >= contextLimit) {
+    if (contextLimit <= 0) return;
+    const limit = Math.min(contextLimit, this.getRoomContext(sessionId)?.maxLimit ?? contextLimit);
+    if (roomContextTokens(this.store.listEvents(sessionId)) >= limit) {
       this.compactSession(sessionId).catch((err) => console.error("[RebuttalStudio] Not summarized:", err));
     }
   }
@@ -1412,6 +1427,7 @@ export class StudioOrchestrator extends EventEmitter {
         workspacePath: session.workspacePath,
       });
 
+      if (result.contextWindow) this.store.saveContextWindow(contextWindowKey(agent), result.contextWindow);
       // Members share the plan and quota of the agent they run on
       const baseAgentId = agent.baseAgentId ?? agent.id;
       if (result.quotaWindows?.length) {

@@ -182,6 +182,10 @@ export async function startStudioServer(options: StartServerOptions = {}) {
     }
   );
 
+  app.get<{ Params: { id: string } }>("/api/sessions/:id/context", async (req) => ({
+    context: orchestrator.getRoomContext(req.params.id) ?? null,
+  }));
+
   app.post<{ Params: { id: string } }>("/api/sessions/:id/compact", async (req, reply) => {
     try {
       return { event: await orchestrator.compactSession(req.params.id) };

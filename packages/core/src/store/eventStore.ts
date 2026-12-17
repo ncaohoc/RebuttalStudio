@@ -80,6 +80,11 @@ export class EventStore {
       CREATE INDEX IF NOT EXISTS idx_events_session_seq
         ON events(session_id, seq_id);
 
+      CREATE TABLE IF NOT EXISTS context_windows (
+        model_key TEXT PRIMARY KEY,
+        tokens INTEGER NOT NULL
+      );
+
       CREATE TABLE IF NOT EXISTS agent_cursors (
         session_id TEXT NOT NULL,
         agent_id TEXT NOT NULL,
@@ -534,6 +539,18 @@ export class EventStore {
       lastSeenSeqId: r?.last_seen_seq_id ?? 0,
       cliSessionId: r?.cli_session_id ?? undefined,
     };
+  }
+
+  // --- Context windows reported by CLIs ---
+  getContextWindow(modelKey: string): number | undefined {
+    const row = this.db.prepare(`SELECT tokens FROM context_windows WHERE model_key = ?`).get(modelKey) as
+      | { tokens: number }
+      | undefined;
+    return row?.tokens;
+  }
+
+  saveContextWindow(modelKey: string, tokens: number): void {
+    this.db.prepare(`INSERT OR REPLACE INTO context_windows (model_key, tokens) VALUES (?, ?)`).run(modelKey, tokens);
   }
 
   /** Makes every agent start a new CLI conversation in this room on its next turn. */

@@ -330,6 +330,13 @@ export interface PullRequestList {
   error?: string; // Why the list could not be loaded, ready to show
 }
 
+/** How long a room's conversation may get, set by the member that can read the least. */
+export interface RoomContextInfo {
+  maxLimit: number; // Highest value for SendMessageRequest.contextLimit
+  handle: string; // That member
+  window: number; // Tokens it can read at once
+}
+
 export interface SendMessageRequest {
   sessionId: string;
   content: string;

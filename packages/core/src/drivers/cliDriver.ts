@@ -188,6 +188,7 @@ export async function runCliAgent(ctx: CliRunContext): Promise<DriverResult> {
     let cliSessionId = ctx.cliSessionId;
     let usage: UsageSample | undefined;
     let streamError: string | undefined;
+    let contextWindow: number | undefined;
     const quotaWindows: QuotaWindow[] = [];
     let agyMessage = "";
     let streamedText = false; // the current message already reached the UI piece by piece
@@ -318,6 +319,12 @@ export async function runCliAgent(ctx: CliRunContext): Promise<DriverResult> {
               collectedText = obj.result;
               ctx.callbacks.onChunk(obj.result, "text");
             }
+            // Subagents may run on other models: the main one has read the most
+            const models = Object.values(
+              (obj.modelUsage ?? {}) as Record<string, Record<"contextWindow" | "cacheReadInputTokens" | "cacheCreationInputTokens", number>>
+            );
+            const read = (m: (typeof models)[number]) => (m.cacheReadInputTokens ?? 0) + (m.cacheCreationInputTokens ?? 0);
+            contextWindow = models.sort((a, b) => read(b) - read(a))[0]?.contextWindow;
             const u = obj.usage as Record<string, number> | undefined;
             usage = {
               inputTokens: u?.input_tokens ?? 0,
@@ -442,6 +449,7 @@ export async function runCliAgent(ctx: CliRunContext): Promise<DriverResult> {
         usage,
         cliSessionId,
         quotaWindows: quotaWindows.length > 0 ? quotaWindows : undefined,
+        contextWindow,
       });
     });
 
