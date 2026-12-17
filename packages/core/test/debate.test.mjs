@@ -149,4 +149,68 @@ test("with only one agent left there is nothing to debate or conclude", async (t
   await send("@a @b go");
   await waitFor(() => orchestrator.listEvents(session.id).some((e) => /ended early/.test(e.content)), "note");
   assert.equal(replies().length, 1);
+  const notes = orchestrator.listEvents(session.id).map((e) => e.content);
+  assert.ok(notes.some((n) => n.startsWith("⚠ @b left the debate: ")), notes.join("\n"));
+  assert.ok(notes.some((n) => /only @a could answer/.test(n)));
+});
+
+/** Adds CLI agent "c", which fails with `error` on the given runs (1 = its first). */
+async function addFlakyCli(ctx, failingRuns, error) {
+  const bin = path.join(ctx.dir, "bin");
+  const cliCommand = makeFakeCli(
+    bin,
+    "flaky",
+    `import fs from "node:fs";
+for await (const _ of process.stdin);
+const log = new URL("./runs", import.meta.url);
+fs.appendFileSync(log, "x");
+const run = fs.readFileSync(log, "utf8").length;
+if (${JSON.stringify(failingRuns)}.includes(run)) { console.error(${JSON.stringify(error)}); process.exit(1); }
+console.log("cli-reply-" + run);`
+  );
+  await ctx.orchestrator.upsertAgent({
+    id: "c", name: "c", handle: "c", color: "#fff", enabled: true, driver: "cli", cliPreset: "custom", cliCommand,
+  });
+  return () => fs.readFileSync(path.join(bin, "runs"), "utf8").length;
+}
+
+test("a turn that fails once is tried again and the debate goes on", async (t) => {
+  const ctx = await setupDebate(t, { ids: ["a"] });
+  const runs = await addFlakyCli(ctx, [2], "failed to start conversation: backend returned an empty conversation id");
+  await ctx.send("@a @c go");
+  await ctx.concluded();
+  assert.deepEqual(ctx.replies().map((e) => e.content).slice(2), ["a-REBUTTAL-2", "cli-reply-3", "a-CONCLUSION-3"]);
+  assert.equal(runs(), 3);
+  assert.ok(!ctx.orchestrator.listEvents(ctx.session.id).some((e) => /left the debate/.test(e.content)));
+});
+
+test("a refused login is not tried again, and the room shows the reason in one line", async (t) => {
+  const ctx = await setupDebate(t);
+  const runs = await addFlakyCli(
+    ctx,
+    [1, 2],
+    'Error generating content. _ApiError: {"error":{"code":401,"message":"API key not valid. Please pass a valid API key."}}\n    at throwErrorIfNotOK (x.js:1:2)'
+  );
+  await ctx.send("@a @b @c go");
+  await ctx.concluded();
+  assert.equal(runs(), 1);
+  const note = ctx.orchestrator.listEvents(ctx.session.id).find((e) => /left the debate/.test(e.content));
+  assert.equal(note.content, "⚠ @c left the debate: API key not valid. Please pass a valid API key.");
+});
+
+test("the quota lookup waits until the debate is over", async (t) => {
+  let during = 0;
+  const ctx = await setupDebate(t, {
+    reply: (_body, { orchestrator }) => {
+      void orchestrator.refreshLiveQuotas(true);
+      during += lookups;
+    },
+  });
+  let lookups = 0;
+  ctx.orchestrator.lookUpQuotas = async () => Boolean(++lookups);
+  await ctx.send("@a @b go");
+  await ctx.concluded();
+  await waitFor(() => lookups, "quota lookup");
+  assert.equal(during, 0);
+  assert.equal(lookups, 1);
 });

@@ -266,6 +266,21 @@ export class EventStore {
     this.db.prepare(`DELETE FROM projects WHERE id = ?`).run(projectId);
   }
 
+  /** Moves a project and its rooms to another folder, joining the project that may already be there. */
+  moveProject(projectId: string, newPath: string): void {
+    const target = path.resolve(newPath);
+    const existing = this.db.prepare(`SELECT id FROM projects WHERE path = ?`).get(target) as { id: string } | undefined;
+    // A CLI conversation belongs to the folder it started in, so agents read the room's history again
+    this.db
+      .prepare(`DELETE FROM agent_cursors WHERE session_id IN (SELECT id FROM sessions WHERE project_id = ?)`)
+      .run(projectId);
+    this.db
+      .prepare(`UPDATE sessions SET project_id = ?, workspace_path = ? WHERE project_id = ?`)
+      .run(existing?.id ?? projectId, target, projectId);
+    if (existing) this.deleteProject(projectId);
+    else this.db.prepare(`UPDATE projects SET path = ? WHERE id = ?`).run(target, projectId);
+  }
+
   // --- Lineups (null: not edited yet) ---
   getLineup(table: "projects" | "sessions", id: string): RoomMember[] | null {
     const row = this.db.prepare(`SELECT lineup_json FROM ${table} WHERE id = ?`).get(id) as

@@ -31,6 +31,8 @@ export interface StartServerOptions {
   host?: string;
   dbPath?: string;
   webDistDir?: string;
+  defaultProjectDir?: string; // Default: Documents/RebuttalStudio
+  installDir?: string; // Set by the installed app: no project may live in there
 }
 
 const IMAGE_TYPES: Record<string, string> = {
@@ -61,6 +63,8 @@ export async function startStudioServer(options: StartServerOptions = {}) {
   const dbPath = customDbPath ?? studioDbPath();
 
   const orchestrator = new StudioOrchestrator(dbPath);
+  if (options.defaultProjectDir) orchestrator.defaultProjectDir = options.defaultProjectDir;
+  if (options.installDir) orchestrator.moveProjectOutOf(options.installDir);
   await orchestrator.init();
 
   const app = Fastify({ logger: false, forceCloseConnections: true });
@@ -125,6 +129,8 @@ export async function startStudioServer(options: StartServerOptions = {}) {
     }
   });
 
+  app.post("/api/projects/default", async () => ({ project: orchestrator.openDefaultProject() }));
+
   app.delete<{ Params: { id: string } }>("/api/projects/:id", async (req) => {
     const project = orchestrator.listProjects().find((p) => p.id === req.params.id);
     if (project) terminals.kill(path.resolve(project.path));
@@ -161,7 +167,8 @@ export async function startStudioServer(options: StartServerOptions = {}) {
     "/api/sessions",
     async (req) => {
       const title = req.body?.title?.trim() || `Thread ${new Date().toLocaleTimeString()}`;
-      const workspacePath = req.body?.workspacePath?.trim() || process.cwd();
+      const workspacePath =
+        req.body?.workspacePath?.trim() || (req.body?.projectId ? "" : orchestrator.openDefaultProject().path);
       const session = orchestrator.createSession(title, workspacePath, req.body?.projectId);
       return { session };
     }

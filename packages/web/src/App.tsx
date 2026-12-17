@@ -230,6 +230,20 @@ export const App: React.FC = () => {
   const roomMembers = room.sessionId === activeSessionId ? room.members : [];
   const readyMembers = roomMembers.filter((m) => readyAgents.some((a) => a.id === m.agentId));
   const inspectedId = (readyMembers.find((m) => m.id === inspectAgentId) ?? readyMembers[0])?.id ?? "";
+  // With nobody named a single agent answers, which is easy to miss while the Debate button says "on"
+  const soloAnswerer =
+    debateOn &&
+    readyMembers.length > 1 &&
+    visibility === "shared" &&
+    !useWorktrees &&
+    composerText.trim() &&
+    !Array.from(composerText.matchAll(/@([a-zA-Z0-9_-]+)/g)).some(
+      ([, name]) =>
+        name.toLowerCase() === "all" ||
+        readyMembers.some((m) => [m.handle, m.id].some((h) => h.toLowerCase() === name.toLowerCase()))
+    )
+      ? readyMembers.find((m) => m.isLead) ?? readyMembers[0]
+      : undefined;
   const avatarOf = (id: string) => roomMembers.find((m) => m.id === id)?.avatar;
   const colorOf = (id: string) => (roomMembers.find((m) => m.id === id) ?? agents.find((a) => a.id === id))?.color;
 
@@ -265,7 +279,7 @@ export const App: React.FC = () => {
 
       let cookProjects = pList.filter((p) => p.name !== CHAT_CHIT_PROJECT_NAME);
       if (cookProjects.length === 0) {
-        const createdProj = await api.openProject(".", "Default Project");
+        const createdProj = await api.openDefaultProject();
         cookProjects = [createdProj.project];
       }
       setProjects(cookProjects);
@@ -1466,6 +1480,21 @@ export const App: React.FC = () => {
                 }}
               >
                 Drop files or folders here to attach
+              </div>
+            )}
+
+            {soloAnswerer && (
+              <div className="composer-hint">
+                Only @{soloAnswerer.handle} will answer, because nobody is named.
+                <button
+                  className="btn btn-sm btn-ghost"
+                  onClick={() => {
+                    setComposerText((t) => `@all ${t}`);
+                    textareaRef.current?.focus();
+                  }}
+                >
+                  <Scale size={13} /> Debate with @all
+                </button>
               </div>
             )}
 

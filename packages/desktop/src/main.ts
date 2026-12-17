@@ -22,6 +22,8 @@ async function createStudioWindow() {
   const server = await startStudioServer({
     port: Number(process.env.REBUTTAL_PORT ?? 4317),
     webDistDir,
+    defaultProjectDir: path.join(app.getPath("documents"), "RebuttalStudio"),
+    installDir: app.isPackaged ? path.dirname(process.execPath) : undefined,
   });
   const { url } = server;
   closeServer = () => server.app.close();

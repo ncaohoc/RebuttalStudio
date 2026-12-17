@@ -68,6 +68,7 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ path, name }),
     }),
+  openDefaultProject: () => jsonFetch<{ project: ProjectInfo }>("/api/projects/default", { method: "POST" }),
   deleteProject: (projectId: string) =>
     jsonFetch<{ ok: boolean }>(`/api/projects/${encodeURIComponent(projectId)}`, {
       method: "DELETE",

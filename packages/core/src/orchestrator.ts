@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import { EventEmitter } from "node:events";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import type {
   AgentAvailability,
@@ -45,7 +46,7 @@ import {
   filterVisibleEvents,
   parseDelegationTasks,
 } from "./compiler/contextCompiler.js";
-import { buildDebatePrompt, MAX_DEBATE_ROUNDS } from "./debate.js";
+import { buildDebatePrompt, isWorthRetrying, MAX_DEBATE_ROUNDS, summarizeFailure } from "./debate.js";
 import {
   checkAgentAvailability,
   checkAllAgentsAvailability,
@@ -63,6 +64,7 @@ import type { DriverResult } from "./drivers/types.js";
 import { EventStore } from "./store/eventStore.js";
 import { fetchAgyQuota } from "./usage/agyQuotaFetcher.js";
 import { UsageTracker } from "./usage/usageTracker.js";
+import { studioDataDir } from "./workspace/appDirs.js";
 import { listChangedSince, takeWorkspaceSnapshot } from "./workspace/changeDetector.js";
 import { isInScope, LockManager } from "./workspace/lockManager.js";
 import { isPathInside } from "./workspace/pathGuard.js";
@@ -173,6 +175,10 @@ export class StudioOrchestrator extends EventEmitter {
   private runtimeStates = new Map<string, AgentRuntimeState>();
   private availabilityMap = new Map<string, AgentAvailability>();
   private activeRuns = new Map<string, AbortController>();
+  private quotaLookup: Promise<boolean> | null = null;
+  private quotaLookupDue = false; // Asked for during a run
+  /** Folder of the project that a new user starts with. */
+  public defaultProjectDir = path.join(os.homedir(), "Documents", "RebuttalStudio");
 
   constructor(dbPath: string) {
     super();
@@ -212,7 +218,26 @@ export class StudioOrchestrator extends EventEmitter {
       .catch((err) => console.error("[RebuttalStudio] Quota refresh failed:", err));
   }
 
+  /** The lookup starts agy, which can break an agy run starting at the same moment, so it waits until no agent runs. */
   async refreshLiveQuotas(forceRefresh = false): Promise<boolean> {
+    if (this.activeRuns.size > 0) {
+      this.quotaLookupDue = true;
+      return false;
+    }
+    if (this.quotaLookup) return this.quotaLookup;
+    const lookup = this.lookUpQuotas(forceRefresh).finally(() => (this.quotaLookup = null));
+    this.quotaLookup = lookup;
+    return lookup;
+  }
+
+  private endRun(id: string, sessionId: string, aborted: boolean): void {
+    this.activeRuns.delete(id);
+    if (aborted || !this.quotaLookupDue || this.activeRuns.size > 0) return;
+    this.quotaLookupDue = false;
+    this.refreshLiveQuotasInBackground(sessionId, true);
+  }
+
+  private async lookUpQuotas(forceRefresh: boolean): Promise<boolean> {
     let changed = false;
     const agents = this.store.listAgents();
     await Promise.all(
@@ -269,6 +294,29 @@ export class StudioOrchestrator extends EventEmitter {
   // --- Projects ---
   listProjects(): ProjectInfo[] {
     return this.store.listProjects();
+  }
+
+  /** Opens the default project, creating its folder. */
+  openDefaultProject(): ProjectInfo {
+    return this.store.createOrGetProject(this.ensureDefaultProjectDir(), "Default Project");
+  }
+
+  private ensureDefaultProjectDir(): string {
+    try {
+      fs.mkdirSync(this.defaultProjectDir, { recursive: true });
+    } catch {
+      // Windows can keep apps out of Documents
+      this.defaultProjectDir = path.join(studioDataDir(), "default-project");
+      fs.mkdirSync(this.defaultProjectDir, { recursive: true });
+    }
+    return this.defaultProjectDir;
+  }
+
+  /** Up to 0.4.1 the default project was the app's own folder, which an update replaces. */
+  moveProjectOutOf(installDir: string): void {
+    const same = (a: string, b: string) => path.relative(path.resolve(a), path.resolve(b)) === "";
+    const project = this.store.listProjects().find((p) => same(p.path, installDir));
+    if (project) this.store.moveProject(project.id, this.ensureDefaultProjectDir());
   }
 
   openProject(workspacePath: string, name?: string): ProjectInfo {
@@ -869,6 +917,7 @@ export class StudioOrchestrator extends EventEmitter {
     this.activeRuns.set(debateId, abortCtrl); // so Stop also works between two turns
     const stopped = () => abortCtrl.signal.aborted;
 
+    let active = participants;
     const speak = async (agent: AgentConfig, turn: DebateTurn): Promise<boolean> => {
       const isOpening = turn.phase === "opening";
       const result = await this.runSingleAgent({
@@ -881,6 +930,10 @@ export class StudioOrchestrator extends EventEmitter {
         transport,
         debate: turn,
       });
+      if (!result.ok && !stopped()) {
+        active = active.filter((a) => a !== agent);
+        this.postNote(session, `⚠ @${agent.handle} left the debate: ${summarizeFailure(result.error)}`, "shared");
+      }
       return result.ok;
     };
 
@@ -893,19 +946,18 @@ export class StudioOrchestrator extends EventEmitter {
         "shared"
       );
 
-      const opened = await Promise.all(participants.map((a) => speak(a, { phase: "opening" })));
-      let active = participants.filter((_, i) => opened[i]);
+      await Promise.all(participants.map((a) => speak(a, { phase: "opening" })));
 
       for (let round = 1; round <= rounds; round++) {
         for (const agent of [...active]) {
           if (stopped()) return;
           if (active.length < 2) break;
-          if (!(await speak(agent, { phase: "rebuttal", round }))) active = active.filter((a) => a !== agent);
+          await speak(agent, { phase: "rebuttal", round });
         }
       }
       if (stopped()) return;
       if (active.length < 2) {
-        this.postNote(session, "⚠ The debate ended early because fewer than two agents could answer.", "shared");
+        this.postNote(session, `⚠ The debate ended early because ${active.length ? `only @${active[0].handle}` : "no agent"} could answer.`, "shared");
         return;
       }
 
@@ -914,7 +966,7 @@ export class StudioOrchestrator extends EventEmitter {
         if ((await speak(closer, { phase: "conclusion" })) || stopped()) return;
       }
     } finally {
-      this.activeRuns.delete(debateId);
+      this.endRun(debateId, session.id, stopped());
     }
   }
 
@@ -1222,7 +1274,14 @@ export class StudioOrchestrator extends EventEmitter {
       let result: DriverResult;
       let changedFiles: string[] = [];
       try {
-        result = await runDriver();
+        if (effectiveDriver === "cli" && agent.cliPreset === "agy") await this.quotaLookup?.catch(() => false);
+        result = await runDriver().catch((err: unknown) => {
+          const msg = err instanceof Error ? err.message : String(err);
+          // A debate turn changes nothing, and an agy run without a conversation never started, so both can run again
+          const repeatable = debate ? isWorthRetrying(msg) : /empty conversation id/i.test(msg);
+          if (!repeatable || abortCtrl.signal.aborted) throw err;
+          return runDriver();
+        });
       } finally {
         // Also after a failed or stopped run, which may have edited files too
         if (before) {
@@ -1498,7 +1557,7 @@ export class StudioOrchestrator extends EventEmitter {
       });
       return { ok: false, agentName: agent.name, handle: agent.handle, error: msg };
     } finally {
-      this.activeRuns.delete(runId);
+      this.endRun(runId, session.id, abortCtrl.signal.aborted);
       for (const id of acquiredLockIds) {
         this.lockManager.release(id);
       }

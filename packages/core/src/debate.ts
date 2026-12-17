@@ -8,6 +8,18 @@ const COMMON_RULES = [
   `- Be concise and write in the language of the user's question.`,
 ];
 
+/** One readable line from an agent's error, which can be a whole stack trace around a JSON reply. */
+export function summarizeFailure(error = ""): string {
+  const fromJson = /"message"\s*:\s*"((?:[^"\\]|\\.)+)"/.exec(error)?.[1].replace(/\\(.)/g, "$1");
+  const line = fromJson ?? error.replace(/^CLI ".*?" exited with code \S+:\s*/, "").split("\n").find((l) => l.trim());
+  const text = line?.trim() || "unknown error";
+  return text.length > 200 ? `${text.slice(0, 200)}…` : text;
+}
+
+/** Whether running the same turn again may work: not after a refused login or a run that used up its time. */
+export const isWorthRetrying = (error: string) =>
+  !/\b40[13]\b|api key|unauthori[sz]ed|not (?:logged|signed) in|timed out/i.test(error);
+
 const listHandles = (agents: AgentConfig[]) => agents.map((a) => `@${a.handle}`).join(", ");
 
 /** The prompt for one turn. Earlier messages of the debate reach the agent through the shared context. */

@@ -703,6 +703,15 @@ html, body, #root {
 }
 
 
+.composer-hint {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-1);
+}
+
 .composer-box {
   flex: 1;
   min-width: 0;
