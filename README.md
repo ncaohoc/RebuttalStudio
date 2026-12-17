@@ -116,6 +116,7 @@ packages/
 - [x] **0.2**: Group chat with live agent status, file and image previews, built-in terminal, read-only mode for CLI agents, automatic worktrees, Windows installer.
 - [x] **0.3**: Debates between agents, new name (RebuttalStudio) and logo.
 - [x] **0.4**: Rooms with their own members, agents that ask you through a form, Git permission and pull request status.
+- [x] **0.5**: Context limit with automatic summaries, remaining quota of Claude Code.
 
 ## License
 
