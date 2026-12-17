@@ -64,7 +64,13 @@ export class UsageTracker {
     const merged = new Map<string, QuotaWindow>();
     const keyOf = (w: QuotaWindow) => w.label || w.kind;
     for (const w of existing?.windows ?? []) merged.set(keyOf(w), w);
-    for (const w of windows) merged.set(keyOf(w), w);
+    for (const w of windows) {
+      const known = merged.get(keyOf(w));
+      // Claude Code often reports only the reset time during a run: keep the percentage until that window is over
+      const usedPercent =
+        w.usedPercent ?? (known?.resetsAt && Date.parse(known.resetsAt) > Date.now() ? known.usedPercent : undefined);
+      merged.set(keyOf(w), { ...w, usedPercent });
+    }
     this.store.saveQuotaSnapshot({
       agentId,
       planLabel: planLabel ?? existing?.planLabel,

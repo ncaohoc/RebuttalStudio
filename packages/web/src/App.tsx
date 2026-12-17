@@ -57,6 +57,7 @@ import type {
   SkillSummary,
   WorktreeInfo,
 } from "@rebuttal/shared";
+import { roomContextTokens } from "@rebuttal/shared";
 import { api, createWsUrl } from "./api";
 import { AgentModal } from "./components/AgentModal";
 import { AgentRosterPage } from "./components/AgentRosterPage";
@@ -84,6 +85,8 @@ const GIT_LEVELS: Array<{ level: GitPermission; label: string; hint: string }> =
   { level: "full", label: "Full", hint: "Also push and open pull requests on GitHub" },
 ];
 const NARROW_WINDOW = "(max-width: 1180px)"; // the Inspector covers the chat below this width, see styles.css
+/** Tokens at which a room is summarized; 0: never. */
+const CONTEXT_LIMITS = [0, 20_000, 50_000, 100_000, 150_000];
 const CHAT_CHIT_PROJECT_NAME = "__chat_chit__";
 
 export const App: React.FC = () => {
@@ -128,6 +131,11 @@ export const App: React.FC = () => {
     const saved = Number(localStorage.getItem("rebuttal-debate-rounds"));
     return saved >= 1 && saved <= 3 ? saved : 1;
   });
+  const [contextLimit, setContextLimit] = useState(() => {
+    const saved = localStorage.getItem("rebuttal-context-limit");
+    return saved !== null && CONTEXT_LIMITS.includes(Number(saved)) ? Number(saved) : 100_000;
+  });
+  useEffect(() => localStorage.setItem("rebuttal-context-limit", String(contextLimit)), [contextLimit]);
   useEffect(() => {
     localStorage.setItem("rebuttal-debate", debateOn ? "on" : "off");
     localStorage.setItem("rebuttal-debate-rounds", String(debateRounds));
@@ -230,6 +238,7 @@ export const App: React.FC = () => {
   const roomMembers = room.sessionId === activeSessionId ? room.members : [];
   const readyMembers = roomMembers.filter((m) => readyAgents.some((a) => a.id === m.agentId));
   const inspectedId = (readyMembers.find((m) => m.id === inspectAgentId) ?? readyMembers[0])?.id ?? "";
+  const contextTokens = useMemo(() => roomContextTokens(events), [events]);
   // With nobody named a single agent answers, which is easy to miss while the Debate button says "on"
   const soloAnswerer =
     debateOn &&
@@ -502,6 +511,7 @@ export const App: React.FC = () => {
         visibility,
         useWorktrees,
         debateRounds: debateOn ? debateRounds : 0,
+        contextLimit,
         transport,
         attachments: attachments.length > 0 ? attachments : undefined,
       });
@@ -519,6 +529,7 @@ export const App: React.FC = () => {
         content,
         visibility: asked.visibility,
         targetAgentIds: [asked.actorId],
+        contextLimit,
         transport,
         answersSeqId: asked.seqId,
       });
@@ -789,8 +800,12 @@ export const App: React.FC = () => {
 
   const handleCompact = async () => {
     if (!activeSessionId) return;
-    await api.compactSession(activeSessionId);
-    notify("Created Context Compaction Checkpoint — older events summarized to save tokens.");
+    try {
+      await api.compactSession(activeSessionId);
+      notify("Summarized the conversation. Agents continue from the summary.");
+    } catch (err: unknown) {
+      notify(err instanceof Error ? err.message : String(err));
+    }
   };
 
   const handleSendContextToGemini = async () => {
@@ -906,7 +921,7 @@ export const App: React.FC = () => {
           </div>
         </div>
 
-        {/* Live Usage Strip — Unified % used + Plan label */}
+        {/* Live Usage Strip — lowest % left of the plan limits */}
         <div className="usage-strip">
           {readyAgents.map((a) => {
             const u = usageByAgent[a.id];
@@ -921,7 +936,7 @@ export const App: React.FC = () => {
                 <span>@{a.handle}</span>
                 {(used !== undefined || Boolean(u?.windowTotalTokens)) && (
                   <strong style={{ color: usageColor(used) }}>
-                    {used !== undefined ? `${used}%` : `${u?.windowTotalTokens?.toLocaleString()} tok`}
+                    {used !== undefined ? `${Math.max(0, 100 - used)}% left` : `${u?.windowTotalTokens?.toLocaleString()} tok`}
                   </strong>
                 )}
               </div>
@@ -1466,7 +1481,28 @@ export const App: React.FC = () => {
                   </button>
                 )}
               </div>
-
+              {contextTokens > 0 && (
+                <span
+                  className="context-meter"
+                  title={
+                    contextLimit
+                      ? "Estimated size of this conversation, which every agent reads. At 100% an agent summarizes it and all agents continue from the summary. Change the limit under More."
+                      : "Estimated size of this conversation, which every agent reads. Set a limit under More to have it summarized."
+                  }
+                >
+                  {contextLimit ? (
+                    <>
+                      Context{" "}
+                      <strong style={{ color: usageColor((contextTokens / contextLimit) * 100) }}>
+                        {Math.round((contextTokens / contextLimit) * 100)}%
+                      </strong>{" "}
+                      of {contextLimit / 1000}k
+                    </>
+                  ) : (
+                    <>Context {contextTokens.toLocaleString()} tok</>
+                  )}
+                </span>
+              )}
             </div>
 
             {isDraggingOver && (
@@ -1765,7 +1801,7 @@ export const App: React.FC = () => {
                     </p>
                   </PopoverMenu>
                   <PopoverMenu
-                    title="Debate rounds, transport, compact context and Gemini Web"
+                    title="Debate rounds, context limit, transport and Gemini Web"
                     label={
                       <>
                         <SlidersHorizontal size={13} />
@@ -1785,6 +1821,21 @@ export const App: React.FC = () => {
                           title={`Each agent speaks ${n + 1} times, then one concludes`}
                         >
                           {n}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="popover-label">Summarize context at (tokens)</div>
+                    <div className="driver-toggle">
+                      {CONTEXT_LIMITS.map((n) => (
+                        <button
+                          key={n}
+                          type="button"
+                          className={contextLimit === n ? "active-cli" : ""}
+                          aria-pressed={contextLimit === n}
+                          onClick={() => setContextLimit(n)}
+                          title={n ? `Summarize a room when its conversation reaches about ${n / 1000}k tokens` : "Never summarize on its own"}
+                        >
+                          {n ? `${n / 1000}k` : "Off"}
                         </button>
                       ))}
                     </div>
@@ -1810,9 +1861,9 @@ export const App: React.FC = () => {
                     <button
                       className="btn btn-ghost"
                       onClick={handleCompact}
-                      title="Summarize older messages into a checkpoint to reduce token usage"
+                      title="Have an agent summarize this conversation now. Agents then continue from the summary, with fewer tokens"
                     >
-                      <Minimize2 size={13} /> Compact context
+                      <Minimize2 size={13} /> Summarize now
                     </button>
                     <button
                       className="btn btn-ghost"

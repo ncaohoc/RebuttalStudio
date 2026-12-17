@@ -142,7 +142,7 @@ export const EventCard: React.FC<Props> = ({
               {debateLabel(event.metadata.debate)}
             </span>
           )}
-          {event.type === "checkpoint_summary" && <span className="badge badge-shared">Checkpoint</span>}
+          {event.type === "checkpoint_summary" && <span className="badge badge-shared" title="Agents read this instead of the messages above">Summary</span>}
           {event.metadata?.worktreeBranch && (
             <span className="badge badge-cli" title="Git branch holding this agent's edits until you merge it">
               {event.metadata.worktreeBranch}

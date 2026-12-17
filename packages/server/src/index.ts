@@ -182,9 +182,12 @@ export async function startStudioServer(options: StartServerOptions = {}) {
     }
   );
 
-  app.post<{ Params: { id: string } }>("/api/sessions/:id/compact", async (req) => {
-    const event = orchestrator.compactSession(req.params.id);
-    return { event };
+  app.post<{ Params: { id: string } }>("/api/sessions/:id/compact", async (req, reply) => {
+    try {
+      return { event: await orchestrator.compactSession(req.params.id) };
+    } catch (err) {
+      return reply.code(409).send({ error: err instanceof Error ? err.message : String(err) });
+    }
   });
 
   // --- Events & Messages ---

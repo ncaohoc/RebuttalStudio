@@ -25,6 +25,7 @@ import type {
   ModelOption,
   ProjectAgentRole,
   ProjectInfo,
+  QuotaWindow,
   RoomMember,
   SendMessageRequest,
   ServerWsMessage,
@@ -32,13 +33,15 @@ import type {
   SkillSummary,
   WorktreeInfo,
 } from "@rebuttal/shared";
+import { roomContextTokens, sinceLastSummary } from "@rebuttal/shared";
 import { ApprovalGate } from "./capabilities/approvalGate.js";
 import { formatAttachmentsForPrompt } from "./capabilities/attachments.js";
 import { collectOutputFiles } from "./capabilities/outputFiles.js";
 import { SharedMcpHost } from "./capabilities/mcpHost.js";
 import { discoverSkills } from "./capabilities/skillsLoader.js";
 import {
-  buildCompactionSummary,
+  buildFallbackSummary,
+  buildSummaryPrompt,
   buildGeminiContextBrief,
   buildManagerDelegationAppendix,
   compileDeltaForCliAgent,
@@ -63,6 +66,7 @@ import { runMcpAgent } from "./drivers/mcpDriver.js";
 import type { DriverResult } from "./drivers/types.js";
 import { EventStore } from "./store/eventStore.js";
 import { fetchAgyQuota } from "./usage/agyQuotaFetcher.js";
+import { fetchClaudeQuota } from "./usage/claudeQuotaFetcher.js";
 import { UsageTracker } from "./usage/usageTracker.js";
 import { studioDataDir } from "./workspace/appDirs.js";
 import { listChangedSince, takeWorkspaceSnapshot } from "./workspace/changeDetector.js";
@@ -177,6 +181,9 @@ export class StudioOrchestrator extends EventEmitter {
   private activeRuns = new Map<string, AbortController>();
   private quotaLookup: Promise<boolean> | null = null;
   private quotaLookupDue = false; // Asked for during a run
+  private agyLookup: Promise<unknown> | null = null;
+  private turnsInProgress = new Map<string, number>(); // By session
+  private compactions = new Map<string, Promise<CanonicalEvent>>(); // By session
   /** Folder of the project that a new user starts with. */
   public defaultProjectDir = path.join(os.homedir(), "Documents", "RebuttalStudio");
 
@@ -243,12 +250,18 @@ export class StudioOrchestrator extends EventEmitter {
     await Promise.all(
       agents.map(async (agent) => {
         if (!(this.availabilityMap.get(agent.id)?.available ?? false)) return;
-        if (agent.driver === "cli" && agent.cliPreset === "agy") {
-          const windows = await fetchAgyQuota(agent, forceRefresh);
-          if (windows && windows.length > 0) {
-            this.usageTracker.saveProviderQuota(agent.id, windows);
-            changed = true;
-          }
+        if (agent.driver !== "cli") return;
+        let windows: QuotaWindow[] | null = null;
+        if (agent.cliPreset === "agy") {
+          const lookup = fetchAgyQuota(agent, forceRefresh);
+          this.agyLookup = lookup;
+          windows = await lookup;
+        } else if (agent.cliPreset === "claude") {
+          windows = await fetchClaudeQuota(agent, forceRefresh);
+        }
+        if (windows?.length) {
+          this.usageTracker.saveProviderQuota(agent.id, windows);
+          changed = true;
         }
       })
     );
@@ -556,20 +569,101 @@ export class StudioOrchestrator extends EventEmitter {
     return updated;
   }
 
-  compactSession(sessionId: string): CanonicalEvent {
-    const events = this.store.listEvents(sessionId);
-    const { summary, compactedUpToSeqId } = buildCompactionSummary(events);
+  /** Replaces what agents read of a room by a summary. Messages stay in the chat; new ones wait until it is written. */
+  compactSession(sessionId: string): Promise<CanonicalEvent> {
+    const running = this.compactions.get(sessionId);
+    if (running) return running;
+    const work = this.summarizeSession(sessionId).finally(() => this.compactions.delete(sessionId));
+    this.compactions.set(sessionId, work);
+    return work;
+  }
+
+  private async summarizeSession(sessionId: string): Promise<CanonicalEvent> {
+    const session = this.store.getSession(sessionId);
+    if (!session) throw new Error(`Session not found: ${sessionId}`);
+    if (this.turnsInProgress.get(sessionId)) throw new Error("Wait until the agents in this room have finished.");
+    const events = sinceLastSummary(this.store.listEvents(sessionId).filter((e) => e.visibility === "shared"));
+    if (!events.some((e) => e.type !== "checkpoint_summary")) throw new Error("There is nothing new to summarize.");
+    const compactedUpToSeqId = Math.max(...events.map((e) => e.seqId));
+
+    const writers = this.getRoom(sessionId)
+      .members.filter((a) => this.resolveDriver(a) !== "mcp")
+      .sort((a, b) => Number(Boolean(b.isManager)) - Number(Boolean(a.isManager)))
+      .slice(0, 2);
+    let content: string | undefined;
+    for (const agent of writers) {
+      content = await this.writeSummary(session, agent, buildSummaryPrompt(events));
+      if (content) break;
+    }
     const ev = this.store.appendEvent({
       sessionId,
       actorId: "system",
-      actorName: "RebuttalStudio Compactor",
+      actorName: "RebuttalStudio",
       type: "checkpoint_summary",
-      content: summary,
+      content: content ?? buildFallbackSummary(events),
       visibility: "shared",
       metadata: { compactedUpToSeqId },
     });
+    // A resumed CLI conversation would still hold everything that was just summarized
+    this.store.clearAgentCursors(sessionId);
     this.broadcast({ type: "event_created", event: ev });
     return ev;
+  }
+
+  /** Undefined when the agent could not answer; throws when the user stopped it. */
+  private async writeSummary(session: SessionInfo, agent: AgentConfig, prompt: string): Promise<string | undefined> {
+    const runId = crypto.randomUUID();
+    const abortCtrl = new AbortController();
+    this.activeRuns.set(runId, abortCtrl);
+    const run = { sessionId: session.id, agentId: agent.id, agentName: agent.name, runId };
+    this.broadcast({ type: "agent_stream_chunk", ...run, chunk: "Summarizing the conversation", kind: "tool" });
+    const common = {
+      agent,
+      workspacePath: session.workspacePath,
+      readOnly: true,
+      signal: abortCtrl.signal,
+      callbacks: { onChunk: () => {} },
+    };
+    try {
+      if (agent.driver === "cli" && agent.cliPreset === "agy") await this.agyLookup?.catch(() => null);
+      const result =
+        agent.driver === "api"
+          ? await runApiAgent({
+              ...common,
+              sessionId: session.id,
+              compiled: {
+                systemPrompt: "You summarize conversations accurately and completely.",
+                messages: [{ role: "user", content: prompt }],
+                includedSeqIds: [],
+              },
+              skills: [],
+              lockManager: this.lockManager,
+            })
+          : await runCliAgent({ ...common, delta: { promptText: prompt, fromSeqId: 0, toSeqId: 0, deltaCount: 0 } });
+      if (result.usage) {
+        this.usageTracker.record(session.id, { ...agent, id: agent.baseAgentId ?? agent.id }, result.usage);
+      }
+      return result.text.trim() || undefined;
+    } catch (err) {
+      if (abortCtrl.signal.aborted) throw err;
+      console.error(`[RebuttalStudio] @${agent.handle} could not summarize:`, err);
+      return undefined;
+    } finally {
+      this.broadcast({ type: "agent_stream_done", ...run });
+      this.endRun(runId, session.id, abortCtrl.signal.aborted);
+    }
+  }
+
+  private endTurn(sessionId: string, contextLimit: number): void {
+    const left = (this.turnsInProgress.get(sessionId) ?? 1) - 1;
+    if (left > 0) {
+      this.turnsInProgress.set(sessionId, left);
+      return;
+    }
+    this.turnsInProgress.delete(sessionId);
+    if (contextLimit > 0 && roomContextTokens(this.store.listEvents(sessionId)) >= contextLimit) {
+      this.compactSession(sessionId).catch((err) => console.error("[RebuttalStudio] Not summarized:", err));
+    }
   }
 
   importExternalReply(req: ImportExternalReplyRequest): CanonicalEvent {
@@ -790,6 +884,26 @@ export class StudioOrchestrator extends EventEmitter {
     userEvent: CanonicalEvent;
     dispatchedAgents: string[];
   }> {
+    while (this.compactions.has(req.sessionId)) await this.compactions.get(req.sessionId)?.catch(() => null);
+    this.turnsInProgress.set(req.sessionId, (this.turnsInProgress.get(req.sessionId) ?? 0) + 1);
+    let work: Promise<unknown> | undefined;
+    try {
+      const { runs, ...sent } = await this.dispatch(req);
+      work = runs;
+      return sent;
+    } finally {
+      const limit = Number(req.contextLimit) || 0;
+      if (work) void work.finally(() => this.endTurn(req.sessionId, limit));
+      else this.endTurn(req.sessionId, 0);
+    }
+  }
+
+  /** `runs` settles when all agents have finished and never rejects. */
+  private async dispatch(req: SendMessageRequest): Promise<{
+    userEvent: CanonicalEvent;
+    dispatchedAgents: string[];
+    runs: Promise<unknown>;
+  }> {
     const session = this.store.getSession(req.sessionId);
     if (!session) throw new Error(`Session not found: ${req.sessionId}`);
 
@@ -845,7 +959,7 @@ export class StudioOrchestrator extends EventEmitter {
       !targets.some((t) => t.scopes?.length);
     if (isDebate) {
       const manager = readyAgents.find((a) => a.isManager);
-      void this.runDebate({
+      const runs = this.runDebate({
         session,
         room,
         participants: targets.map((t) => t.agent),
@@ -858,7 +972,7 @@ export class StudioOrchestrator extends EventEmitter {
         const msg = err instanceof Error ? err.message : String(err);
         this.postNote(session, `⚠ The debate stopped because of an error: ${msg}`, visibility);
       });
-      return { userEvent, dispatchedAgents: targets.map((t) => t.agent.id) };
+      return { userEvent, dispatchedAgents: targets.map((t) => t.agent.id), runs };
     }
 
     const useWorktrees = await this.shouldUseWorktrees(
@@ -874,7 +988,7 @@ export class StudioOrchestrator extends EventEmitter {
       ? readyAgents.filter((a) => a.id !== targets[0].agent.id)
       : undefined;
 
-    void Promise.allSettled(
+    const runs = Promise.allSettled(
       targets.map(({ agent, scopes }) =>
         this.runSingleAgent({
           session,
@@ -897,6 +1011,7 @@ export class StudioOrchestrator extends EventEmitter {
     return {
       userEvent,
       dispatchedAgents: targets.map((t) => t.agent.id),
+      runs,
     };
   }
 
@@ -1274,7 +1389,7 @@ export class StudioOrchestrator extends EventEmitter {
       let result: DriverResult;
       let changedFiles: string[] = [];
       try {
-        if (effectiveDriver === "cli" && agent.cliPreset === "agy") await this.quotaLookup?.catch(() => false);
+        if (effectiveDriver === "cli" && agent.cliPreset === "agy") await this.agyLookup?.catch(() => null);
         result = await runDriver().catch((err: unknown) => {
           const msg = err instanceof Error ? err.message : String(err);
           // A debate turn changes nothing, and an agy run without a conversation never started, so both can run again
@@ -1301,7 +1416,8 @@ export class StudioOrchestrator extends EventEmitter {
       const baseAgentId = agent.baseAgentId ?? agent.id;
       if (result.quotaWindows?.length) {
         this.usageTracker.saveProviderQuota(baseAgentId, result.quotaWindows);
-      } else if (agent.driver === "cli" && agent.cliPreset === "agy") {
+      }
+      if (agent.driver === "cli" && (agent.cliPreset === "agy" || agent.cliPreset === "claude")) {
         this.refreshLiveQuotasInBackground(session.id, true);
       }
       if (result.usage) {

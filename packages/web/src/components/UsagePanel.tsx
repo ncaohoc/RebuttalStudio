@@ -26,14 +26,14 @@ const UsageCard: React.FC<{ u: AgentUsageSummary; nowMs: number }> = ({ u, nowMs
             <span>{w.label || WINDOW_LABELS[w.kind] || "Window"}</span>
             {w.resetsAt && <span className="muted">{formatResetCountdown(w.resetsAt, nowMs)}</span>}
             {w.usedPercent !== undefined && (
-              <strong style={{ color: usageColor(w.usedPercent) }}>{w.usedPercent}%</strong>
+              <strong style={{ color: usageColor(w.usedPercent) }}>{Math.max(0, 100 - w.usedPercent)}% left</strong>
             )}
           </div>
           {w.usedPercent !== undefined && (
             <div className="progress-track">
               <div
                 className="progress-fill"
-                style={{ width: `${Math.min(100, w.usedPercent)}%`, background: usageColor(w.usedPercent) }}
+                style={{ width: `${Math.max(0, 100 - w.usedPercent)}%`, background: usageColor(w.usedPercent) }}
               />
             </div>
           )}

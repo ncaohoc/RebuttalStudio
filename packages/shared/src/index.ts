@@ -338,6 +338,7 @@ export interface SendMessageRequest {
   scopesByAgent?: Record<string, string[]>;
   useWorktrees?: boolean;
   debateRounds?: number; // Rebuttal rounds (1-3) when several agents are called; 0 or absent: no debate
+  contextLimit?: number; // Summarize the room once its context reaches this many tokens; 0 or absent: never
   transport?: DispatchTransport;
   attachments?: AttachmentInfo[];
   answersSeqId?: number; // Answers the questions of this reply; set targetAgentIds to its author
@@ -379,3 +380,29 @@ export type ServerWsMessage =
   | { type: "approval_requested"; approval: ApprovalRequest }
   | { type: "approval_resolved"; approval: ApprovalRequest }
   | { type: "mcp_updated"; servers: McpServerStatus[] };
+
+/** Roughly how many tokens a text takes: about 4 English letters each, but one per accented or Asian letter. */
+export function estimateTokens(text: string): number {
+  const wide = text.match(/[^\x00-\x7f]/g)?.length ?? 0;
+  return Math.ceil((text.length - wide) / 4 + wide);
+}
+
+/** What agents still read of a conversation: the latest summary, then everything it does not cover. */
+export function sinceLastSummary(events: CanonicalEvent[]): CanonicalEvent[] {
+  const summary = events.filter((e) => e.type === "checkpoint_summary").at(-1);
+  if (!summary) return events;
+  const upTo = summary.metadata?.compactedUpToSeqId ?? summary.seqId;
+  const rest = events.filter((e) => e.type !== "checkpoint_summary");
+  return [
+    // A summary is written from shared messages only, so private ones stay as they are
+    ...rest.filter((e) => e.seqId <= upTo && e.visibility === "private"),
+    summary,
+    ...rest.filter((e) => e.seqId > upTo),
+  ];
+}
+
+/** Estimated size of the shared conversation that every agent in a room reads. */
+export const roomContextTokens = (events: CanonicalEvent[]): number =>
+  sinceLastSummary(events)
+    .filter((e) => e.visibility === "shared")
+    .reduce((sum, e) => sum + estimateTokens(e.type === "tool_result" ? e.content.slice(0, 400) : e.content), 0);

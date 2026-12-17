@@ -536,6 +536,11 @@ export class EventStore {
     };
   }
 
+  /** Makes every agent start a new CLI conversation in this room on its next turn. */
+  clearAgentCursors(sessionId: string): void {
+    this.db.prepare(`DELETE FROM agent_cursors WHERE session_id = ?`).run(sessionId);
+  }
+
   updateAgentCursor(sessionId: string, agentId: string, lastSeenSeqId: number, cliSessionId?: string): void {
     this.db
       .prepare(

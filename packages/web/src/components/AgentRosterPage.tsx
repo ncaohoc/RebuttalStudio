@@ -188,7 +188,7 @@ export const AgentRosterPage: React.FC<Props> = ({
                 >
                   {isAvailable
                     ? used !== undefined
-                      ? `Ready · ${used}% used`
+                      ? `Ready · ${Math.max(0, 100 - used)}% left`
                       : "Ready"
                     : agent.driver === "cli"
                     ? "CLI not installed"
@@ -230,7 +230,7 @@ export const AgentRosterPage: React.FC<Props> = ({
                   <div
                     className="progress-fill"
                     style={{
-                      width: `${Math.min(100, used)}%`,
+                      width: `${Math.max(0, 100 - used)}%`,
                       background: usageColor(used),
                     }}
                   />

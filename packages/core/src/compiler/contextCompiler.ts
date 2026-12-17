@@ -4,6 +4,7 @@ import type {
   DelegationTask,
   SkillSummary,
 } from "@rebuttal/shared";
+import { sinceLastSummary } from "@rebuttal/shared";
 import { EFFORT_LEVELS } from "../room.js";
 import { formatAttachmentRefs, formatAttachmentsForPrompt } from "../capabilities/attachments.js";
 
@@ -117,15 +118,7 @@ export function compileForApiAgent(params: {
 }): CompiledApiPrompt {
   const allVisible = filterVisibleEvents(params.events, params.agent.id, params.snapshotSeqId);
 
-  // Respect the latest checkpoint_summary so compacted older events don't waste tokens
-  let latestCheckpointIdx = -1;
-  for (let i = allVisible.length - 1; i >= 0; i--) {
-    if (allVisible[i].type === "checkpoint_summary") {
-      latestCheckpointIdx = i;
-      break;
-    }
-  }
-  const visible = latestCheckpointIdx >= 0 ? allVisible.slice(latestCheckpointIdx) : allVisible;
+  const visible = sinceLastSummary(allVisible);
 
   const systemPrompt = buildFrozenSystemPrompt(
     params.agent,
@@ -200,15 +193,7 @@ export function compileDeltaForCliAgent(params: {
   askNote?: string; // How this run may ask the user something
 }): CompiledCliDelta {
   const allVisible = filterVisibleEvents(params.events, params.agent.id, params.snapshotSeqId);
-
-  let latestCheckpointIdx = -1;
-  for (let i = allVisible.length - 1; i >= 0; i--) {
-    if (allVisible[i].type === "checkpoint_summary") {
-      latestCheckpointIdx = i;
-      break;
-    }
-  }
-  const sinceCheckpoint = latestCheckpointIdx >= 0 ? allVisible.slice(latestCheckpointIdx) : allVisible;
+  const sinceCheckpoint = sinceLastSummary(allVisible);
 
   const contextEvents = params.hasCliSession
     ? sinceCheckpoint.filter(
@@ -386,39 +371,45 @@ export function buildGeminiContextBrief(params: {
   return lines.join("\n");
 }
 
-/**
- * Deterministic context compaction: summarizes older shared events into a compact checkpoint
- * so subsequent API turns stay fast and token-efficient.
- */
-export function buildCompactionSummary(events: CanonicalEvent[]): {
-  summary: string;
-  compactedUpToSeqId: number;
-  compactedCount: number;
-} {
-  const shared = events.filter((e) => e.visibility === "shared" && e.type !== "checkpoint_summary");
-  if (shared.length === 0) {
-    return { summary: "No shared events to compact.", compactedUpToSeqId: 0, compactedCount: 0 };
-  }
+/** Asks an agent to summarize a room, for the moment its context reaches the limit. */
+export function buildSummaryPrompt(events: CanonicalEvent[]): string {
+  const lines = events.map((e) => {
+    const files = e.metadata?.filesChanged?.length ? `\n(files changed: ${e.metadata.filesChanged.join(", ")})` : "";
+    const attached = formatAttachmentRefs(e.metadata?.attachments);
+    const text = e.actorId === "user" ? `[User]: ${e.content}` : summarizeForeignEvent(e);
+    return `${text}${files}${attached ? `\n${attached}` : ""}`;
+  });
+  return [
+    `<conversation>\n${lines.join("\n\n")}\n</conversation>`,
+    [
+      `[CONTEXT SUMMARY]`,
+      `The conversation above between a user and several AI agents has grown too long. Your summary replaces it: the agents will continue from your summary alone, so anything you leave out is forgotten.`,
+      `Cover, leaving out sections that do not apply:`,
+      `1. What the user wants, with every instruction, preference and limit they gave, quoted where the wording matters.`,
+      `2. What was done and decided, and why, with exact file paths, names, commands and numbers.`,
+      `3. The position of each agent by name where they disagree, and what is settled.`,
+      `4. Errors met and how they were fixed.`,
+      `5. The latest exchange in more detail: the last request, how far it got, and what is left to do.`,
+      `If the conversation starts with an earlier summary, carry over what still matters.`,
+      `Write in the language the user writes in, at most about 1000 words. Do not use tools, do not continue the work, and reply with the summary only.`,
+    ].join("\n"),
+  ].join("\n\n");
+}
 
-  const filesTouched = new Set<string>();
-  const bullets: string[] = [];
-  for (const e of shared) {
-    for (const f of e.metadata?.filesChanged ?? []) filesTouched.add(f);
-    const short = e.content.replace(/\s+/g, " ").trim().slice(0, 180);
-    bullets.push(`- #${e.seqId} [${e.actorName}]: ${short}${e.content.length > 180 ? "..." : ""}`);
-  }
-
-  const lines: string[] = [
-    `[CHECKPOINT SUMMARY — compacted ${shared.length} events up to #${shared[shared.length - 1].seqId}]`,
-  ];
-  if (filesTouched.size > 0) {
-    lines.push(`Files modified: ${Array.from(filesTouched).join(", ")}`);
-  }
-  lines.push("Key timeline:", ...bullets.slice(-25));
-
-  return {
-    summary: lines.join("\n"),
-    compactedUpToSeqId: shared[shared.length - 1].seqId,
-    compactedCount: shared.length,
-  };
+/** Summary without an agent, for when none can write one: the start of each recent message. */
+export function buildFallbackSummary(events: CanonicalEvent[]): string {
+  const earlier = events.find((e) => e.type === "checkpoint_summary");
+  const recent = events.filter((e) => e !== earlier);
+  const files = new Set(recent.flatMap((e) => e.metadata?.filesChanged ?? []));
+  return [
+    earlier?.content.slice(0, 8000),
+    files.size > 0 && `Files modified: ${[...files].join(", ")}`,
+    "Latest messages, shortened:",
+    ...recent.slice(-25).map((e) => {
+      const text = e.content.replace(/\s+/g, " ").trim();
+      return `- #${e.seqId} [${e.actorName}]: ${text.slice(0, 180)}${text.length > 180 ? "..." : ""}`;
+    }),
+  ]
+    .filter(Boolean)
+    .join("\n");
 }

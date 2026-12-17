@@ -703,6 +703,19 @@ html, body, #root {
 }
 
 
+.composer-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.context-meter {
+  flex-shrink: 0;
+  font-size: 11px;
+  color: var(--text-1);
+}
+
 .composer-hint {
   display: flex;
   align-items: center;

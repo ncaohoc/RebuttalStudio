@@ -62,7 +62,8 @@ export function apiAgent(baseUrl, overrides = {}) {
 export function makeFakeCli(dir, name, script) {
   fs.mkdirSync(dir, { recursive: true });
   const js = path.join(dir, `${name}.mjs`);
-  fs.writeFileSync(js, script);
+  // Each Claude Code run is followed by a quota lookup, which tests that record their runs should not see
+  fs.writeFileSync(js, `if (process.argv.includes("/usage")) process.exit(0);\n${script}`);
   if (process.platform === "win32") {
     const cmd = path.join(dir, `${name}.cmd`);
     fs.writeFileSync(cmd, `@"${process.execPath}" "%~dp0${name}.mjs" %*\r\n`);
