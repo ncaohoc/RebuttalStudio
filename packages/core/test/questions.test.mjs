@@ -5,7 +5,7 @@ import test from "node:test";
 import { extractQuestions } from "../dist/index.js";
 import { makeFakeCli, setup, waitFor } from "./helpers.mjs";
 
-const ask = (body) => "```hivemind-ask\n" + (typeof body === "string" ? body : JSON.stringify(body)) + "\n```";
+const ask = (body) => "```rebuttal-ask\n" + (typeof body === "string" ? body : JSON.stringify(body)) + "\n```";
 const pull = { question: "Pull now?", options: [{ label: "Yes", description: "Keeps edits" }, { label: "No" }] };
 
 test("questions are taken out of the reply; unreadable blocks stay visible", () => {

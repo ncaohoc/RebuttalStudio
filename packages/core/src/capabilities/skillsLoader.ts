@@ -1,8 +1,8 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import type { SkillSummary } from "@hivemind/shared";
-import { LEGACY_WORKSPACE_DIR, WORKSPACE_DIR } from "../workspace/appDirs.js";
+import type { SkillSummary } from "@rebuttal/shared";
+import { WORKSPACE_DIR } from "../workspace/appDirs.js";
 
 function parseFrontmatter(content: string): { name?: string; description?: string } {
   const match = content.match(/^---\r?\n([\s\S]*?)\r?\n---/);
@@ -48,7 +48,6 @@ export function discoverSkills(workspacePath?: string, extraDirs: string[] = [])
   const home = os.homedir();
   const candidates: Array<{ dir: string; source: string }> = [
     { dir: path.join(home, WORKSPACE_DIR, "skills"), source: "rebuttal-global" },
-    { dir: path.join(home, LEGACY_WORKSPACE_DIR, "skills"), source: "rebuttal-global" },
     { dir: path.join(home, ".claude", "skills"), source: "claude-global" },
     { dir: path.join(home, ".gemini", "config", "skills"), source: "gemini-global" },
   ];
@@ -56,7 +55,6 @@ export function discoverSkills(workspacePath?: string, extraDirs: string[] = [])
   if (workspacePath) {
     candidates.unshift(
       { dir: path.join(workspacePath, WORKSPACE_DIR, "skills"), source: "workspace" },
-      { dir: path.join(workspacePath, LEGACY_WORKSPACE_DIR, "skills"), source: "workspace" },
       { dir: path.join(workspacePath, ".claude", "skills"), source: "workspace-claude" }
     );
   }

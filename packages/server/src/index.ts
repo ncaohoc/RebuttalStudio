@@ -4,7 +4,7 @@ import Fastify from "fastify";
 import cors from "@fastify/cors";
 import websocket from "@fastify/websocket";
 import fastifyStatic from "@fastify/static";
-import { HiveOrchestrator, isPathInside, isPreviewable, migrateStudioDataDir, studioDataDir } from "@hivemind/core";
+import { StudioOrchestrator, isPathInside, isPreviewable, studioDbPath } from "@rebuttal/core";
 import type {
   AgentConfig,
   ApprovalPolicy,
@@ -14,7 +14,7 @@ import type {
   McpServerConfig,
   SendMessageRequest,
   ServerWsMessage,
-} from "@hivemind/shared";
+} from "@rebuttal/shared";
 
 import { TerminalManager } from "./terminals.js";
 
@@ -49,19 +49,18 @@ function resolvePreviewFile(workspacePath: string, requested: string): string | 
   const root = path.resolve(workspacePath);
   const candidates = [path.resolve(root, requested.replace(/^[/\\]+/, "")), path.resolve(requested)];
   // Once a worktree is merged and removed, its files live on in the workspace
-  const fromWorktree = requested.match(/[/\\]\.(?:rebuttal|hivemind)[/\\]worktrees[/\\][^/\\]+[/\\](.+)$/);
+  const fromWorktree = requested.match(/[/\\]\.rebuttal[/\\]worktrees[/\\][^/\\]+[/\\](.+)$/);
   if (fromWorktree) candidates.push(path.resolve(root, fromWorktree[1]));
   return candidates.find((c) => fs.existsSync(c) && isPreviewable(root, c)) ?? null;
 }
 
-export async function startHiveServer(options: StartServerOptions = {}) {
-  const port = options.port ?? Number(process.env.HIVEMIND_PORT ?? 4317);
+export async function startStudioServer(options: StartServerOptions = {}) {
+  const port = options.port ?? Number(process.env.REBUTTAL_PORT ?? 4317);
   const host = options.host ?? "127.0.0.1";
-  const customDbPath = options.dbPath ?? process.env.HIVEMIND_DB_PATH;
-  if (!customDbPath) migrateStudioDataDir();
-  const dbPath = customDbPath ?? path.join(studioDataDir(), "hivemind.db");
+  const customDbPath = options.dbPath ?? process.env.REBUTTAL_DB_PATH;
+  const dbPath = customDbPath ?? studioDbPath();
 
-  const orchestrator = new HiveOrchestrator(dbPath);
+  const orchestrator = new StudioOrchestrator(dbPath);
   await orchestrator.init();
 
   const app = Fastify({ logger: false, forceCloseConnections: true });
@@ -507,7 +506,7 @@ export async function startHiveServer(options: StartServerOptions = {}) {
 
 const isMain = process.argv[1] && path.resolve(process.argv[1]).endsWith("index.js");
 if (isMain) {
-  startHiveServer().catch((err) => {
+  startStudioServer().catch((err) => {
     console.error(err);
     process.exit(1);
   });

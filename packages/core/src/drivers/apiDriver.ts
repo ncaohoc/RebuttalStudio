@@ -1,4 +1,4 @@
-import type { UsageSample } from "@hivemind/shared";
+import type { UsageSample } from "@rebuttal/shared";
 import { describeToolUse } from "./activity.js";
 import { WORKSPACE_TOOLS, executeWorkspaceTool, type ToolDefinition } from "../capabilities/tools.js";
 import type { ApiRunContext, DriverResult } from "./types.js";

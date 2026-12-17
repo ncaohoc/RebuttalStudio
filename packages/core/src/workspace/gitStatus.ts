@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
-import type { GitStatus, PullRequestInfo, PullRequestList } from "@hivemind/shared";
+import type { GitStatus, PullRequestInfo, PullRequestList } from "@rebuttal/shared";
 import { runGit } from "./worktreeManager.js";
 
 const execFileAsync = promisify(execFile);

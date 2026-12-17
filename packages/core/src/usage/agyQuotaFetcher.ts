@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import type { AgentConfig, QuotaWindow } from "@hivemind/shared";
+import type { AgentConfig, QuotaWindow } from "@rebuttal/shared";
 import { resolveCliExecutable } from "../drivers/agentDoctor.js";
 
 const execFileAsync = promisify(execFile);

@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import type { AgentConfig, ProjectInfo, RoomMember } from "@hivemind/shared";
+import type { AgentConfig, ProjectInfo, RoomMember } from "@rebuttal/shared";
 import { LineupEditor } from "./LineupEditor";
 
 interface Props {

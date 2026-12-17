@@ -56,7 +56,7 @@ import type {
   SessionInfo,
   SkillSummary,
   WorktreeInfo,
-} from "@hivemind/shared";
+} from "@rebuttal/shared";
 import { api, createWsUrl } from "./api";
 import { AgentModal } from "./components/AgentModal";
 import { AgentRosterPage } from "./components/AgentRosterPage";
@@ -123,14 +123,14 @@ export const App: React.FC = () => {
   const [isDraggingOver, setIsDraggingOver] = useState(false);
   const [visibility, setVisibility] = useState<EventVisibility>("shared");
   const [useWorktrees, setUseWorktrees] = useState(false);
-  const [debateOn, setDebateOn] = useState(() => localStorage.getItem("hivemind-debate") !== "off");
+  const [debateOn, setDebateOn] = useState(() => localStorage.getItem("rebuttal-debate") !== "off");
   const [debateRounds, setDebateRounds] = useState(() => {
-    const saved = Number(localStorage.getItem("hivemind-debate-rounds"));
+    const saved = Number(localStorage.getItem("rebuttal-debate-rounds"));
     return saved >= 1 && saved <= 3 ? saved : 1;
   });
   useEffect(() => {
-    localStorage.setItem("hivemind-debate", debateOn ? "on" : "off");
-    localStorage.setItem("hivemind-debate-rounds", String(debateRounds));
+    localStorage.setItem("rebuttal-debate", debateOn ? "on" : "off");
+    localStorage.setItem("rebuttal-debate-rounds", String(debateRounds));
   }, [debateOn, debateRounds]);
   const [transport, setTransport] = useState<DispatchTransport>("auto");
   const [rightTab, setRightTab] = useState<RightTab>("usage");
@@ -144,12 +144,12 @@ export const App: React.FC = () => {
   const [editingAgent, setEditingAgent] = useState<AgentConfig | "new" | null>(null);
   const [rescanning, setRescanning] = useState(false);
   const [theme, setTheme] = useState<"dark" | "light">(() =>
-    localStorage.getItem("hivemind-theme") === "light" ? "light" : "dark"
+    localStorage.getItem("rebuttal-theme") === "light" ? "light" : "dark"
   );
 
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", theme);
-    localStorage.setItem("hivemind-theme", theme);
+    localStorage.setItem("rebuttal-theme", theme);
   }, [theme]);
 
   // MCP Add form
@@ -172,7 +172,7 @@ export const App: React.FC = () => {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const activeSessionIdRef = useRef(activeSessionId);
   activeSessionIdRef.current = activeSessionId;
-  const isDesktop = Boolean(window.hivemindDesktop?.isDesktop);
+  const isDesktop = Boolean(window.rebuttalDesktop?.isDesktop);
 
   // Auto-grow composer textarea up to 220px, then scroll
   useEffect(() => {
@@ -445,14 +445,14 @@ export const App: React.FC = () => {
 
   // Sync Electron embedded Gemini WebView bounds (mounts full-size inside the dedicated Gemini Web view!)
   useEffect(() => {
-    if (!isDesktop || !window.hivemindDesktop) return;
+    if (!isDesktop || !window.rebuttalDesktop) return;
     const updateBounds = () => {
       if (mainView !== "gemini" || editingAgent !== null || projectSetup !== null || !geminiHostRef.current) {
-        window.hivemindDesktop?.setGeminiBounds(null);
+        window.rebuttalDesktop?.setGeminiBounds(null);
         return;
       }
       const rect = geminiHostRef.current.getBoundingClientRect();
-      window.hivemindDesktop?.setGeminiBounds({
+      window.rebuttalDesktop?.setGeminiBounds({
         x: Math.round(rect.left),
         y: Math.round(rect.top),
         width: Math.round(rect.width),
@@ -466,7 +466,7 @@ export const App: React.FC = () => {
     return () => {
       ro.disconnect();
       window.removeEventListener("resize", updateBounds);
-      window.hivemindDesktop?.setGeminiBounds(null);
+      window.rebuttalDesktop?.setGeminiBounds(null);
     };
   }, [isDesktop, mainView, editingAgent, projectSetup]);
 
@@ -521,8 +521,8 @@ export const App: React.FC = () => {
     if (files.length === 0) return;
 
     let resolved: AttachmentInfo[] = [];
-    if (window.hivemindDesktop?.resolveDroppedFiles) {
-      resolved = await window.hivemindDesktop.resolveDroppedFiles(files);
+    if (window.rebuttalDesktop?.resolveDroppedFiles) {
+      resolved = await window.rebuttalDesktop.resolveDroppedFiles(files);
     } else {
       for (const f of files) {
         const legacyPath = (f as File & { path?: string }).path;
@@ -548,8 +548,8 @@ export const App: React.FC = () => {
   };
 
   const handlePickAttachments = async (mode: "file" | "folder") => {
-    if (window.hivemindDesktop?.pickAttachments) {
-      const picked = await window.hivemindDesktop.pickAttachments(mode);
+    if (window.rebuttalDesktop?.pickAttachments) {
+      const picked = await window.rebuttalDesktop.pickAttachments(mode);
       if (picked.length > 0) {
         setAttachments((prev) => {
           const seen = new Set(prev.map((x) => x.path));
@@ -689,8 +689,8 @@ export const App: React.FC = () => {
 
   const handleOpenProject = async () => {
     let picked: string | null = null;
-    if (window.hivemindDesktop?.pickFolder) {
-      picked = await window.hivemindDesktop.pickFolder();
+    if (window.rebuttalDesktop?.pickFolder) {
+      picked = await window.rebuttalDesktop.pickFolder();
     } else {
       picked = window.prompt("Enter project folder path:", activeProject?.path ?? ".");
     }
@@ -784,8 +784,8 @@ export const App: React.FC = () => {
     const { brief } = await api.buildGeminiBrief(activeSessionId, composerText.trim() || undefined);
     setGeminiBrief(brief);
     setMainView("gemini");
-    if (window.hivemindDesktop?.pasteToGemini) {
-      await window.hivemindDesktop.pasteToGemini(brief);
+    if (window.rebuttalDesktop?.pasteToGemini) {
+      await window.rebuttalDesktop.pasteToGemini(brief);
       notify("Copied Shared Context brief — press Ctrl+V in Gemini Web!");
     } else {
       await navigator.clipboard.writeText(brief).catch(() => {});
@@ -991,7 +991,7 @@ export const App: React.FC = () => {
                 {isDesktop ? (
                   <button
                     className="btn btn-sm"
-                    onClick={() => window.hivemindDesktop?.reloadGemini()}
+                    onClick={() => window.rebuttalDesktop?.reloadGemini()}
                     title="Reload embedded Gemini Web page"
                   >
                     <RefreshCw size={11} /> Reload

@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import type { AgentConfig, GitPermission } from "@hivemind/shared";
+import type { AgentConfig, GitPermission } from "@rebuttal/shared";
 
 const VIEW = ["git status", "git log", "git diff", "git show", "git remote -v", "git rev-parse"];
 const VIEW_PRS = ["gh pr view", "gh pr list", "gh pr status", "gh pr checks", "gh pr diff"];

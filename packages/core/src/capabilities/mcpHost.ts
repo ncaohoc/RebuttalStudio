@@ -1,8 +1,8 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import type { McpServerConfig, McpServerStatus, McpToolInfo } from "@hivemind/shared";
-import { LEGACY_WORKSPACE_DIR, WORKSPACE_DIR, studioDataDir } from "../workspace/appDirs.js";
+import type { McpServerConfig, McpServerStatus, McpToolInfo } from "@rebuttal/shared";
+import { WORKSPACE_DIR, studioDataDir } from "../workspace/appDirs.js";
 
 interface PendingRpc {
   resolve: (value: unknown) => void;
@@ -168,10 +168,8 @@ export class SharedMcpHost {
   loadConfigs(workspacePath?: string): McpServerConfig[] {
     const configs = new Map<string, McpServerConfig>();
     const paths = [this.configPath];
-    if (workspacePath) {
-      // Later files win
-      for (const d of [LEGACY_WORKSPACE_DIR, WORKSPACE_DIR]) paths.push(path.join(workspacePath, d, "mcp.json"));
-    }
+    // Later files win
+    if (workspacePath) paths.push(path.join(workspacePath, WORKSPACE_DIR, "mcp.json"));
 
     for (const p of paths) {
       if (!fs.existsSync(p)) continue;

@@ -3,10 +3,10 @@ import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { HiveOrchestrator } from "../dist/index.js";
+import { StudioOrchestrator } from "../dist/index.js";
 
 export function makeTempDir(t) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "hivemind-test-"));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rebuttal-test-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
   return dir;
 }
@@ -99,7 +99,7 @@ export function setup(t) {
   const dir = makeTempDir(t);
   const workspace = path.join(dir, "ws");
   fs.mkdirSync(workspace);
-  orchestrator = new HiveOrchestrator(path.join(dir, "test.db"));
+  orchestrator = new StudioOrchestrator(path.join(dir, "test.db"));
   const session = orchestrator.createSession("test", workspace);
   return { dir, workspace, orchestrator, session };
 }

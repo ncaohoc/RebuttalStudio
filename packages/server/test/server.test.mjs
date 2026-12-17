@@ -6,7 +6,7 @@ import path from "node:path";
 import test, { after, before } from "node:test";
 import { makeFakeCli } from "../../core/test/helpers.mjs";
 import { api } from "../../web/src/api.ts";
-import { startHiveServer } from "../dist/index.js";
+import { startStudioServer } from "../dist/index.js";
 
 const PORT = 45317;
 let dir;
@@ -15,7 +15,7 @@ let session;
 let startupMs;
 
 before(async () => {
-  dir = fs.mkdtempSync(path.join(os.tmpdir(), "hivemind-server-test-"));
+  dir = fs.mkdtempSync(path.join(os.tmpdir(), "rebuttal-server-test-"));
   // Isolate from the developer's real config and installed CLIs.
   for (const key of ["HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "PATH"]) process.env[key] = dir;
   fs.mkdirSync(path.join(dir, "ws", "src"), { recursive: true });
@@ -25,7 +25,7 @@ before(async () => {
   // Installed agy whose quota lookup is slow (found via %LOCALAPPDATA%/agy/bin)
   makeFakeCli(path.join(dir, "agy", "bin"), "agy", "await new Promise((r) => setTimeout(r, 4000));");
   const startedAt = Date.now();
-  server = await startHiveServer({ port: PORT, dbPath: path.join(dir, "test.db") });
+  server = await startStudioServer({ port: PORT, dbPath: path.join(dir, "test.db") });
   startupMs = Date.now() - startedAt;
   session = server.orchestrator.createSession("t", path.join(dir, "ws"));
 });
@@ -106,7 +106,7 @@ test("images can be previewed, other binaries and outside paths cannot", async (
 });
 
 test("a file from a removed worktree is previewed from the workspace", async () => {
-  const gone = path.join(dir, "ws", ".hivemind", "worktrees", "claude-1", "src", "a.txt");
+  const gone = path.join(dir, "ws", ".rebuttal", "worktrees", "claude-1", "src", "a.txt");
   assert.equal(JSON.parse((await get(fsUrl("read", { path: gone }), local)).body).content, "hello");
 });
 

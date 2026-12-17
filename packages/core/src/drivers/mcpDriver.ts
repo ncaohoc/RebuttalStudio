@@ -1,4 +1,4 @@
-import type { AgentConfig } from "@hivemind/shared";
+import type { AgentConfig } from "@rebuttal/shared";
 import type { SharedMcpHost } from "../capabilities/mcpHost.js";
 import type { CompiledCliDelta } from "../compiler/contextCompiler.js";
 import type { DriverCallbacks, DriverResult } from "./types.js";

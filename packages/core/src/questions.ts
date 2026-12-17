@@ -1,13 +1,13 @@
-import type { AgentQuestion } from "@hivemind/shared";
+import type { AgentQuestion } from "@rebuttal/shared";
 
 const MAX_QUESTIONS = 4;
 const MAX_OPTIONS = 6;
-const BLOCK_RE = /```hivemind-ask[^\S\n]*\r?\n([\s\S]*?)(?:```|$)/i;
+const BLOCK_RE = /```rebuttal-ask[^\S\n]*\r?\n([\s\S]*?)(?:```|$)/i;
 
 /** Tells an agent how to ask the user something the studio shows as a form. */
 export const ASK_USER_INSTRUCTIONS = [
-  `[ASKING THE USER]: When you cannot continue without a decision or go-ahead that only the user can give, end your reply with a \`hivemind-ask\` block. The user sees it as a form, and their answer arrives as their next message. Question tools of your own do not reach the user here.`,
-  "```hivemind-ask",
+  `[ASKING THE USER]: When you cannot continue without a decision or go-ahead that only the user can give, end your reply with a \`rebuttal-ask\` block. The user sees it as a form, and their answer arrives as their next message. Question tools of your own do not reach the user here.`,
+  "```rebuttal-ask",
   `[{"question": "Which one?", "options": [{"label": "Short choice", "description": "What it means"}, {"label": "Another choice"}], "multiSelect": false}]`,
   "```",
   `Ask 1-${MAX_QUESTIONS} questions with 2-4 options each, in the user's language. The form always adds a free-text answer, so do not list "Other". Do not repeat the questions in your text. For anything with a sensible default, decide yourself and say so instead of asking.`,

@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import { stripVTControlCharacters } from "node:util";
 import spawn from "cross-spawn";
-import type { AgentConfig, QuotaWindow, UsageSample } from "@hivemind/shared";
+import type { AgentConfig, QuotaWindow, UsageSample } from "@rebuttal/shared";
 import { describeToolUse } from "./activity.js";
 import { resolveCliExecutable } from "./agentDoctor.js";
 import { gitPermissionArgs } from "./gitPermissions.js";

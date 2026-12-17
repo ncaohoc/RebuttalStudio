@@ -5,7 +5,7 @@ import type {
   AgentUsageSummary,
   QuotaWindow,
   UsageSample,
-} from "@hivemind/shared";
+} from "@rebuttal/shared";
 import type { EventStore } from "../store/eventStore.js";
 import { scanLocalCliUsage } from "./localCliUsageScanner.js";
 

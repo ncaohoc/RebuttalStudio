@@ -1,4 +1,4 @@
-import type { AgentConfig, DebateTurn } from "@hivemind/shared";
+import type { AgentConfig, DebateTurn } from "@rebuttal/shared";
 
 export const MAX_DEBATE_ROUNDS = 3;
 

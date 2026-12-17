@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import type { AttachmentInfo } from "@hivemind/shared";
+import type { AttachmentInfo } from "@rebuttal/shared";
 
 const IGNORE_DIRS = new Set(["node_modules", ".git", "dist", "build", ".next", ".venv", "__pycache__"]);
 const BINARY_EXT = /\.(png|jpe?g|gif|webp|ico|pdf|zip|tar|gz|7z|exe|dll|so|dylib|mp4|mp3|wav|woff2?|ttf|eot|db|sqlite)$/i;

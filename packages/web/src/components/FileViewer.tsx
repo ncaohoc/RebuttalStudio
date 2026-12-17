@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
-import type { AttachmentInfo } from "@hivemind/shared";
+import type { AttachmentInfo } from "@rebuttal/shared";
 import { api } from "../api";
 import { MarkdownView } from "./MarkdownView";
 

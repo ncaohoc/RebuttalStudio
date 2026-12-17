@@ -4,11 +4,11 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
-import type { WorktreeInfo } from "@hivemind/shared";
-import { LEGACY_WORKSPACE_DIR, WORKSPACE_DIR, ensureWorkspaceDir } from "./appDirs.js";
+import type { WorktreeInfo } from "@rebuttal/shared";
+import { WORKSPACE_DIR, ensureWorkspaceDir } from "./appDirs.js";
 
 const execFileAsync = promisify(execFile);
-const SNAPSHOT_MESSAGE = "hivemind: uncommitted changes when the agent started";
+const SNAPSHOT_MESSAGE = "rebuttal: uncommitted changes when the agent started";
 
 export async function runGit(
   cwd: string,
@@ -85,17 +85,16 @@ export async function canUseWorktrees(workspacePath: string): Promise<boolean> {
  * files. Uses a temporary index: the user's own index, files and branch are not touched.
  */
 async function snapshotUncommitted(workspacePath: string): Promise<string> {
-  const index = path.join(os.tmpdir(), `hivemind-index-${crypto.randomUUID()}`);
+  const index = path.join(os.tmpdir(), `rebuttal-index-${crypto.randomUUID()}`);
   const env = { GIT_INDEX_FILE: index };
   try {
     const realIndex = (await runGit(workspacePath, ["rev-parse", "--git-path", "index"])).trim();
     fs.copyFileSync(path.resolve(workspacePath, realIndex), index);
-    const ownDirs = [WORKSPACE_DIR, LEGACY_WORKSPACE_DIR].map((d) => `:(exclude)${d}`);
-    await runGit(workspacePath, ["add", "-A", "--", ":/", ...ownDirs], env);
+    await runGit(workspacePath, ["add", "-A", "--", ":/", `:(exclude)${WORKSPACE_DIR}`], env);
     const tree = (await runGit(workspacePath, ["write-tree"], env)).trim();
     const headTree = (await runGit(workspacePath, ["rev-parse", "HEAD^{tree}"])).trim();
     if (tree === headTree) return "HEAD";
-    const identity = ["-c", "user.name=RebuttalStudio", "-c", "user.email=hivemind@localhost"];
+    const identity = ["-c", "user.name=RebuttalStudio", "-c", "user.email=rebuttal@localhost"];
     const commit = [...identity, "commit-tree", tree, "-p", "HEAD", "-m", SNAPSHOT_MESSAGE];
     return (await runGit(workspacePath, commit)).trim();
   } finally {
@@ -109,7 +108,7 @@ export async function createWorktree(workspacePath: string, name: string): Promi
   }
   const safeName = name.toLowerCase().replace(/[^a-z0-9_-]/g, "-").slice(0, 32) || "agent";
   const suffix = Date.now().toString(36).slice(-4);
-  const branch = `hivemind/${safeName}-${suffix}`;
+  const branch = `rebuttal/${safeName}-${suffix}`;
   const wtRoot = path.join(ensureWorkspaceDir(workspacePath), "worktrees");
   fs.mkdirSync(wtRoot, { recursive: true });
   const wtPath = path.join(wtRoot, `${safeName}-${suffix}`);
@@ -151,7 +150,7 @@ export async function mergeWorktree(
   const status = await runGit(worktreePath, ["status", "--porcelain"]);
   if (status.trim()) {
     await runGit(worktreePath, ["add", "-A"]);
-    await runGit(worktreePath, ["commit", "-m", `hivemind: worktree changes from ${branch}`]);
+    await runGit(worktreePath, ["commit", "-m", `rebuttal: worktree changes from ${branch}`]);
   }
   // Replay only the agent's edits, without the copy of the user's uncommitted work they started from
   const commits = await runGit(workspacePath, ["log", "--reverse", "--format=%H %s", `HEAD..${branch}`]);
@@ -180,7 +179,7 @@ export async function removeWorktree(
   branch?: string
 ): Promise<void> {
   await runGit(workspacePath, ["worktree", "remove", "--force", worktreePath]);
-  if (branch && branch.startsWith("hivemind/")) {
+  if (branch && branch.startsWith("rebuttal/")) {
     try {
       await runGit(workspacePath, ["branch", "-D", branch]);
     } catch {

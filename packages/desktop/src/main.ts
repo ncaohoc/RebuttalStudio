@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { app, BrowserWindow, WebContentsView, clipboard, dialog, ipcMain, nativeImage, shell } from "electron";
-import { startHiveServer } from "@hivemind/server";
+import { startStudioServer } from "@rebuttal/server";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 // The installed app keeps these next to the bundled main process (see scripts/package.mjs)
@@ -19,8 +19,8 @@ let geminiAttached = false;
 let closeServer: (() => Promise<void>) | null = null;
 
 async function createStudioWindow() {
-  const server = await startHiveServer({
-    port: Number(process.env.HIVEMIND_PORT ?? 4317),
+  const server = await startStudioServer({
+    port: Number(process.env.REBUTTAL_PORT ?? 4317),
     webDistDir,
   });
   const { url } = server;
@@ -70,7 +70,7 @@ async function createStudioWindow() {
 
   void geminiView.webContents.loadURL("https://gemini.google.com");
 
-  const startUrl = process.env.HIVEMIND_DEV_URL || url;
+  const startUrl = process.env.REBUTTAL_DEV_URL || url;
   await mainWindow.loadURL(startUrl).catch((err) => {
     // Reloading (Ctrl+R) while the first page is still opening aborts that load; the new one replaces it
     if (err?.code !== "ERR_ABORTED") throw err;
@@ -83,7 +83,7 @@ async function createStudioWindow() {
   });
 }
 
-ipcMain.handle("hivemind:pick-folder", async () => {
+ipcMain.handle("rebuttal:pick-folder", async () => {
   if (!mainWindow) return null;
   const res = await dialog.showOpenDialog(mainWindow, {
     properties: ["openDirectory"],
@@ -125,7 +125,7 @@ function buildAttachmentItem(p: string, forcedKind?: "file" | "folder") {
   };
 }
 
-ipcMain.handle("hivemind:pick-attachments", async (_event, mode: "file" | "folder") => {
+ipcMain.handle("rebuttal:pick-attachments", async (_event, mode: "file" | "folder") => {
   if (!mainWindow) return [];
   const res = await dialog.showOpenDialog(mainWindow, {
     properties: [mode === "folder" ? "openDirectory" : "openFile", "multiSelections"],
@@ -143,7 +143,7 @@ ipcMain.handle("hivemind:pick-attachments", async (_event, mode: "file" | "folde
     .filter(Boolean);
 });
 
-ipcMain.handle("hivemind:inspect-paths", async (_event, paths: string[]) => {
+ipcMain.handle("rebuttal:inspect-paths", async (_event, paths: string[]) => {
   const results = [];
   for (const p of paths ?? []) {
     try {
@@ -156,7 +156,7 @@ ipcMain.handle("hivemind:inspect-paths", async (_event, paths: string[]) => {
 });
 
 ipcMain.on(
-  "hivemind:set-gemini-bounds",
+  "rebuttal:set-gemini-bounds",
   (_event, bounds: { x: number; y: number; width: number; height: number } | null) => {
     if (!mainWindow || !geminiView) return;
     if (!bounds || bounds.width <= 0 || bounds.height <= 0) {
@@ -174,11 +174,11 @@ ipcMain.on(
   }
 );
 
-ipcMain.on("hivemind:reload-gemini", () => {
+ipcMain.on("rebuttal:reload-gemini", () => {
   geminiView?.webContents.reload();
 });
 
-ipcMain.handle("hivemind:paste-to-gemini", async (_event, text: string) => {
+ipcMain.handle("rebuttal:paste-to-gemini", async (_event, text: string) => {
   clipboard.writeText(text);
   geminiView?.webContents.focus();
 });

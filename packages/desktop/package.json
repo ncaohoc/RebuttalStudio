@@ -1,5 +1,5 @@
 {
-  "name": "@hivemind/desktop",
+  "name": "@rebuttal/desktop",
   "version": "0.4.0",
   "private": true,
   "type": "module",
@@ -11,7 +11,7 @@
     "package:win": "node scripts/package.mjs"
   },
   "build": {
-    "appId": "com.ncaohoc.hivemindstudio",
+    "appId": "com.ncaohoc.rebuttalstudio",
     "productName": "RebuttalStudio",
     "extraMetadata": {
       "main": "bundle/main.mjs"
@@ -57,7 +57,7 @@
     "node-pty": "^1.1.0"
   },
   "devDependencies": {
-    "@hivemind/server": "^0.1.0",
+    "@rebuttal/server": "^0.1.0",
     "@types/node": "^22.13.10",
     "electron": "35.7.5",
     "electron-builder": "^26.18.0",

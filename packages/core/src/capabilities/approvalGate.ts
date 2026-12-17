@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import type { ApprovalPolicy, ApprovalRequest } from "@hivemind/shared";
+import type { ApprovalPolicy, ApprovalRequest } from "@rebuttal/shared";
 
 interface PendingApproval {
   request: ApprovalRequest;

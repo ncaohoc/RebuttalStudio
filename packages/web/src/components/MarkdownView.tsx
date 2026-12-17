@@ -1,5 +1,5 @@
 import React from "react";
-import type { AttachmentInfo } from "@hivemind/shared";
+import type { AttachmentInfo } from "@rebuttal/shared";
 
 interface Props {
   content: string;

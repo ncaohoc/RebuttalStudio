@@ -1,6 +1,6 @@
 import React from "react";
 import { EyeOff, FileText, FolderOpen, Share2, Wrench } from "lucide-react";
-import type { AttachmentInfo, CanonicalEvent, DebateTurn } from "@hivemind/shared";
+import type { AttachmentInfo, CanonicalEvent, DebateTurn } from "@rebuttal/shared";
 import { api } from "../api";
 import { Avatar } from "./Avatar";
 import { MarkdownView } from "./MarkdownView";

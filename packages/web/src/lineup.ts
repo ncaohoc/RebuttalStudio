@@ -1,4 +1,4 @@
-import type { AgentConfig, EffortLevel, ModelOption, RoomMember } from "@hivemind/shared";
+import type { AgentConfig, EffortLevel, ModelOption, RoomMember } from "@rebuttal/shared";
 import { AVATAR_NAMES } from "./components/Avatar";
 
 const VENDOR_WORDS = new Set(["claude", "gemini", "models", "latest", "preview", "pro"]);

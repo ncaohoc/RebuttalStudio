@@ -3,7 +3,7 @@ import type {
   CanonicalEvent,
   DelegationTask,
   SkillSummary,
-} from "@hivemind/shared";
+} from "@rebuttal/shared";
 import { EFFORT_LEVELS } from "../room.js";
 import { formatAttachmentRefs, formatAttachmentsForPrompt } from "../capabilities/attachments.js";
 
@@ -231,7 +231,7 @@ export function compileDeltaForCliAgent(params: {
       if (e.actorId === params.agent.id) return `[You (${e.actorName}) #${e.seqId}]: ${e.content}`;
       return summarizeForeignEvent(e);
     });
-    const tag = params.hasCliSession ? "hivemind_shared_context_delta" : "hivemind_shared_context";
+    const tag = params.hasCliSession ? "rebuttal_shared_context_delta" : "rebuttal_shared_context";
     sections.push(
       `<${tag} from_seq="${contextEvents[0].seqId}" to_seq="${params.snapshotSeqId}">\n` +
         lines.join("\n\n") +
@@ -306,8 +306,8 @@ export function buildManagerDelegationAppendix(
       fixedRoles
         ? "give each slice to the worker whose role fits it, never give two workers the same work, and leave out workers that are not needed. Their role, model and effort are fixed by the user. Put the slices"
         : "recommend the best agent + roleFlag + model + effort + scopes + optional curated context/files for each slice"
-    } in a fenced \`hivemind-delegate\` JSON block at the end of your response:`,
-    "```hivemind-delegate",
+    } in a fenced \`rebuttal-delegate\` JSON block at the end of your response:`,
+    "```rebuttal-delegate",
     `[`,
     `  {`,
     `    "agent": "${workers[0]?.handle ?? "codex"}",`,
@@ -325,7 +325,7 @@ export function buildManagerDelegationAppendix(
 }
 
 export function parseDelegationTasks(text: string): DelegationTask[] {
-  const match = text.match(/```hivemind-delegate\s*\r?\n([\s\S]*?)```/i);
+  const match = text.match(/```rebuttal-delegate\s*\r?\n([\s\S]*?)```/i);
   if (!match) return [];
   try {
     const parsed = JSON.parse(match[1].trim()) as unknown;

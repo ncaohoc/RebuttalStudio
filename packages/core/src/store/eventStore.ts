@@ -14,8 +14,8 @@ import type {
   RoomMember,
   SessionInfo,
   UsageSample,
-} from "@hivemind/shared";
-import { ensureWorkspaceDir, movedChatDir, studioDataDir } from "../workspace/appDirs.js";
+} from "@rebuttal/shared";
+import { ensureWorkspaceDir, studioDataDir } from "../workspace/appDirs.js";
 
 export interface UsageRow {
   id: number;
@@ -156,19 +156,6 @@ export class EventStore {
       } catch {
         // column already exists
       }
-    }
-
-    const moved = movedChatDir();
-    if (moved) {
-      // Claude finds a conversation to resume by its folder, so these start again from the shared history
-      this.db
-        .prepare(
-          `UPDATE agent_cursors SET cli_session_id = NULL
-           WHERE session_id IN (SELECT id FROM sessions WHERE workspace_path = ?)`
-        )
-        .run(moved.from);
-      this.db.prepare(`UPDATE sessions SET workspace_path = ? WHERE workspace_path = ?`).run(moved.to, moved.from);
-      this.db.prepare(`UPDATE OR IGNORE projects SET path = ? WHERE path = ?`).run(moved.to, moved.from);
     }
 
     // Backfill projects for any legacy sessions without project_id

@@ -22,11 +22,11 @@ import type {
   SessionInfo,
   SkillSummary,
   WorktreeInfo,
-} from "@hivemind/shared";
+} from "@rebuttal/shared";
 
 export type LineupKind = "projects" | "sessions"; // Defaults for new rooms, or one room
 
-export interface HiveMindDesktopBridge {
+export interface StudioDesktopBridge {
   isDesktop: true;
   pickFolder: () => Promise<string | null>;
   pickAttachments: (mode: "file" | "folder") => Promise<AttachmentInfo[]>;
@@ -38,7 +38,7 @@ export interface HiveMindDesktopBridge {
 
 declare global {
   interface Window {
-    hivemindDesktop?: HiveMindDesktopBridge;
+    rebuttalDesktop?: StudioDesktopBridge;
   }
 }
 

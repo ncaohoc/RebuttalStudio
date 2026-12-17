@@ -189,7 +189,7 @@ async function setupDelegation(t, delegation = {}) {
   const bin = path.join(dir, "bin");
   const cliCommand = makeFakeCli(bin, "fakeclaude", FAKE_CLAUDE);
   const tasks = JSON.stringify([{ agent: "worker", task: "sub-task", ...delegation }]);
-  fs.writeFileSync(path.join(bin, "delegate.txt"), "```hivemind-delegate\n" + tasks + "\n```");
+  fs.writeFileSync(path.join(bin, "delegate.txt"), "```rebuttal-delegate\n" + tasks + "\n```");
   const base = { color: "#fff", enabled: true, driver: "cli", cliPreset: "claude", cliCommand };
   await orchestrator.upsertAgent({ ...base, id: "boss", name: "Boss", handle: "boss" });
   await orchestrator.upsertAgent({ ...base, id: "worker", name: "Worker", handle: "worker" });

@@ -2,7 +2,7 @@
 
 **Why:** agents could only ask in plain text, and the user had to type `@name` and an answer for the right agent.
 
-**Approaches:** (1) a question form at the end of a reply: chosen; (2) a Reply button on every message: no options to pick. For the form, agents write a `hivemind-ask` JSON block, like the existing `hivemind-delegate`, because it works with every driver. Keeping the run open through an MCP question tool would not.
+**Approaches:** (1) a question form at the end of a reply: chosen; (2) a Reply button on every message: no options to pick. For the form, agents write a `rebuttal-ask` JSON block, like the existing `rebuttal-delegate`, because it works with every driver. Keeping the run open through an MCP question tool would not.
 
 **Decided**
 - 1-4 questions with options, single or multiple choice, always with a free-text answer.

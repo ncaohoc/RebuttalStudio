@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import type { AgentConfig, RoomMember } from "@hivemind/shared";
+import type { AgentConfig, RoomMember } from "@rebuttal/shared";
 import { api, type LineupKind } from "../api";
 import { LineupEditor } from "./LineupEditor";
 

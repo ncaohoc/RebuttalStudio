@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
-import type { AgentAvailability, AgentConfig, CliPreset, McpServerStatus } from "@hivemind/shared";
+import type { AgentAvailability, AgentConfig, CliPreset, McpServerStatus } from "@rebuttal/shared";
 
 const execFileAsync = promisify(execFile);
 

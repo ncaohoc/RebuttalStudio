@@ -40,7 +40,7 @@ async function setupRoom(t) {
   const calls = () =>
     fs.readFileSync(path.join(bin, "log.ndjson"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
   const delegate = (tasks) =>
-    fs.writeFileSync(path.join(bin, "delegate.txt"), "```hivemind-delegate\n" + JSON.stringify(tasks) + "\n```");
+    fs.writeFileSync(path.join(bin, "delegate.txt"), "```rebuttal-delegate\n" + JSON.stringify(tasks) + "\n```");
   return { ...ctx, lineup: [lead, api, review], send, calls, replies, delegate };
 }
 

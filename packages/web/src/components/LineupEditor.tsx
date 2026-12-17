@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { Crown, Plus, Trash2 } from "lucide-react";
-import type { AgentConfig, EffortLevel, ModelOption, RoomMember } from "@hivemind/shared";
+import type { AgentConfig, EffortLevel, ModelOption, RoomMember } from "@rebuttal/shared";
 import { api } from "../api";
 import { Avatar, AVATAR_NAMES } from "./Avatar";
 import { effortsOf, newMember, withModel } from "../lineup";

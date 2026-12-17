@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import test, { after, before } from "node:test";
 import WebSocket from "ws";
-import { startHiveServer } from "../dist/index.js";
+import { startStudioServer } from "../dist/index.js";
 
 const PORT = 45318;
 const ORIGIN = `http://127.0.0.1:${PORT}`;
@@ -13,10 +13,10 @@ let server;
 let session;
 
 before(async () => {
-  dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "hivemind-terminal-test-")));
+  dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "rebuttal-terminal-test-")));
   for (const key of ["HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA"]) process.env[key] = dir;
   fs.mkdirSync(path.join(dir, "ws"));
-  server = await startHiveServer({ port: PORT, dbPath: path.join(dir, "test.db") });
+  server = await startStudioServer({ port: PORT, dbPath: path.join(dir, "test.db") });
   session = server.orchestrator.createSession("t", path.join(dir, "ws"));
 });
 

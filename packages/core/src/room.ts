@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import type { AgentConfig, EffortLevel, RoomMember } from "@hivemind/shared";
+import type { AgentConfig, EffortLevel, RoomMember } from "@rebuttal/shared";
 
 export const EFFORT_LEVELS: EffortLevel[] = ["low", "medium", "high", "xhigh", "max"];
 // Members that share a base agent get their own color, so their messages can be told apart

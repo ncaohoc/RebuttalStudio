@@ -4,7 +4,6 @@ dist/
 *.db-wal
 *.db-shm
 .rebuttal/
-.hivemind/
 .env
 .env.local
 packages/desktop/bundle/

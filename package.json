@@ -1,5 +1,5 @@
 {
-  "name": "hivemind-studio",
+  "name": "rebuttal-studio",
   "version": "0.4.0",
   "private": true,
   "license": "MIT",
@@ -8,13 +8,13 @@
     "packages/*"
   ],
   "scripts": {
-    "build": "npm run build -w @hivemind/shared && npm run build -w @hivemind/core && npm run build -w @hivemind/server && npm run build -w @hivemind/web && npm run build -w @hivemind/desktop",
-    "typecheck": "npm run typecheck -w @hivemind/shared && npm run typecheck -w @hivemind/core && npm run typecheck -w @hivemind/server && npm run typecheck -w @hivemind/web && npm run typecheck -w @hivemind/desktop",
-    "dev:server": "npm run dev -w @hivemind/server",
-    "dev:web": "npm run dev -w @hivemind/web",
-    "start:desktop": "npm run start -w @hivemind/desktop",
-    "test": "npm run build -w @hivemind/shared && npm run build -w @hivemind/core && npm run build -w @hivemind/server && npm test -w @hivemind/core && npm test -w @hivemind/server",
-    "package:win": "npm run build && npm run package:win -w @hivemind/desktop"
+    "build": "npm run build -w @rebuttal/shared && npm run build -w @rebuttal/core && npm run build -w @rebuttal/server && npm run build -w @rebuttal/web && npm run build -w @rebuttal/desktop",
+    "typecheck": "npm run typecheck -w @rebuttal/shared && npm run typecheck -w @rebuttal/core && npm run typecheck -w @rebuttal/server && npm run typecheck -w @rebuttal/web && npm run typecheck -w @rebuttal/desktop",
+    "dev:server": "npm run dev -w @rebuttal/server",
+    "dev:web": "npm run dev -w @rebuttal/web",
+    "start:desktop": "npm run start -w @rebuttal/desktop",
+    "test": "npm run build -w @rebuttal/shared && npm run build -w @rebuttal/core && npm run build -w @rebuttal/server && npm test -w @rebuttal/core && npm test -w @rebuttal/server",
+    "package:win": "npm run build && npm run package:win -w @rebuttal/desktop"
   },
   "engines": {
     "node": ">=22.0.0"

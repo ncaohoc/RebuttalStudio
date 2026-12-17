@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import type { AgentConfig, EffortLevel, ModelOption } from "@hivemind/shared";
+import type { AgentConfig, EffortLevel, ModelOption } from "@rebuttal/shared";
 import { EFFORT_LEVELS } from "../room.js";
 import { resolveCliExecutable } from "./agentDoctor.js";
 

@@ -30,7 +30,7 @@ import type {
   SessionInfo,
   SkillSummary,
   WorktreeInfo,
-} from "@hivemind/shared";
+} from "@rebuttal/shared";
 import { ApprovalGate } from "./capabilities/approvalGate.js";
 import { formatAttachmentsForPrompt } from "./capabilities/attachments.js";
 import { collectOutputFiles } from "./capabilities/outputFiles.js";
@@ -163,7 +163,7 @@ interface Room {
   custom: boolean; // The user set up the roles, models and effort
 }
 
-export class HiveOrchestrator extends EventEmitter {
+export class StudioOrchestrator extends EventEmitter {
   public readonly store: EventStore;
   public readonly usageTracker: UsageTracker;
   public readonly lockManager: LockManager;
@@ -1461,7 +1461,7 @@ export class HiveOrchestrator extends EventEmitter {
                 agent,
                 snapshotSeqId: synthSnapshot,
                 taskPrompt:
-                  `[MANAGER SYNTHESIS — WORKER REPORTS]\nAll ${workerTargets.length} delegated worker(s) have finished. Summarize what was accomplished, list changed files, highlight any errors or conflicts, and state clear next steps for the user. Do NOT emit another hivemind-delegate block.\n\n` +
+                  `[MANAGER SYNTHESIS — WORKER REPORTS]\nAll ${workerTargets.length} delegated worker(s) have finished. Summarize what was accomplished, list changed files, highlight any errors or conflicts, and state clear next steps for the user. Do NOT emit another rebuttal-delegate block.\n\n` +
                   reportLines.join("\n\n"),
                 visibility,
                 transport,

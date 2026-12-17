@@ -67,7 +67,7 @@ npm run package:win
 
 The result is `packages/desktop/release/RebuttalStudio-Setup-<version>.exe`. It installs for the current user, and the installed app needs neither Node.js nor a command line. The installer is not code-signed, so Windows SmartScreen may show a warning: choose **More info**, then **Run anyway**.
 
-The agents themselves (Claude Code, Antigravity, Codex...) must be installed and signed in separately. The studio detects the ones you have. Your conversations are stored in `~/.rebuttal-studio`. The app was called HiveMindStudio before: it renames the old `~/.hivemind-studio` folder the first time it starts, and still reads skills and `mcp.json` from `.hivemind` folders.
+The agents themselves (Claude Code, Antigravity, Codex...) must be installed and signed in separately. The studio detects the ones you have. Your conversations are stored in `~/.rebuttal-studio`.
 
 ## Run from source
 

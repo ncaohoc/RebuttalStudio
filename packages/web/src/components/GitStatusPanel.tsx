@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowDown, ArrowUp, RefreshCw } from "lucide-react";
-import type { GitStatus, PullRequestInfo, PullRequestList } from "@hivemind/shared";
+import type { GitStatus, PullRequestInfo, PullRequestList } from "@rebuttal/shared";
 import { api } from "../api";
 
 const PR_STATUS: Record<PullRequestInfo["status"], { label: string; badge: string }> = {

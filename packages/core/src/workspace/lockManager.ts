@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
 import path from "node:path";
-import type { FileLockInfo } from "@hivemind/shared";
+import type { FileLockInfo } from "@rebuttal/shared";
 import { isPathInside } from "./pathGuard.js";
 
 function normalizeRelPath(p: string): string {

@@ -1,6 +1,6 @@
 import React from "react";
 import { RefreshCw } from "lucide-react";
-import type { AgentUsageSummary } from "@hivemind/shared";
+import type { AgentUsageSummary } from "@rebuttal/shared";
 import { formatResetCountdown, usageColor } from "../usageFormat";
 
 interface Props {

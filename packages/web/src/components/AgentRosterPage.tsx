@@ -6,7 +6,7 @@ import type {
   AgentRuntimeState,
   AgentUsageSummary,
   DriverKind,
-} from "@hivemind/shared";
+} from "@rebuttal/shared";
 import { usageColor } from "../usageFormat";
 
 interface Props {

@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import type { AgentConfig, ApiProvider, CliPreset, DriverKind, EffortLevel } from "@hivemind/shared";
+import type { AgentConfig, ApiProvider, CliPreset, DriverKind, EffortLevel } from "@rebuttal/shared";
 
 interface Props {
   initial?: AgentConfig;

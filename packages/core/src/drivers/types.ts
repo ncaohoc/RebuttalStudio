@@ -1,4 +1,4 @@
-import type { AgentConfig, GitPermission, QuotaWindow, SkillSummary, UsageSample } from "@hivemind/shared";
+import type { AgentConfig, GitPermission, QuotaWindow, SkillSummary, UsageSample } from "@rebuttal/shared";
 import type { ApprovalGate } from "../capabilities/approvalGate.js";
 import type { SharedMcpHost } from "../capabilities/mcpHost.js";
 import type { CompiledApiPrompt, CompiledCliDelta } from "../compiler/contextCompiler.js";

@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import type { AttachmentInfo } from "@hivemind/shared";
+import type { AttachmentInfo } from "@rebuttal/shared";
 import { isPathInside } from "../workspace/pathGuard.js";
 
 const IMAGE_RE = /\.(png|jpe?g|gif|webp|svg|bmp|avif)$/i;

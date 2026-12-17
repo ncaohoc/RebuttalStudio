@@ -1,6 +1,6 @@
 import React, { useId, useState } from "react";
 import { Check, MessageCircleQuestion, Send } from "lucide-react";
-import type { AgentQuestion } from "@hivemind/shared";
+import type { AgentQuestion } from "@rebuttal/shared";
 
 interface Props {
   agentName: string;

@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { ChevronDown, ChevronRight, Copy, FileText, FolderOpen, Paperclip, RefreshCw } from "lucide-react";
-import type { AttachmentInfo } from "@hivemind/shared";
+import type { AttachmentInfo } from "@rebuttal/shared";
 import { api } from "../api";
 
 interface FsEntry {
