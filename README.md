@@ -38,6 +38,9 @@ Limits to know about:
 - In Auto-approve, Claude Code and Antigravity can edit files, but their own settings may still refuse shell commands. Allow Git with the **Git** button (below); run other commands in the built-in terminal.
 - Read-only is enforced for Claude Code, Antigravity and Codex. The Codex flags have not been tested against a real Codex CLI yet. Gemini CLI, Qwen Code and custom CLIs are only *asked* not to edit, in debates too, and the studio warns you if files change anyway.
 
+- Antigravity runs without anyone to approve its commands, so a command it has no permission for ends that run. The studio lets it list folders and look at Git state in every mode, and tells you when a run still ends this way.
+- Gemini CLI is told to trust the folder you open, because it otherwise refuses to run there. It then also loads that project's own `.gemini` settings, so only use `@gemini` in projects you trust.
+
 ### Git and pull requests
 
 The **Git** button next to it lets agents run Git commands without asking. It returns to **View only** each time the app starts.
@@ -111,6 +114,7 @@ packages/
 - [x] **Phase 3**: Parallel Git Worktrees + Diff/Merge UI, Context Compaction (`checkpoint_summary`), Electron Windows packaging config (`package:win`).
 - [x] **0.2**: Group chat with live agent status, file and image previews, built-in terminal, read-only mode for CLI agents, automatic worktrees, Windows installer.
 - [x] **0.3**: Debates between agents, new name (RebuttalStudio) and logo.
+- [x] **0.4**: Rooms with their own members, agents that ask you through a form, Git permission and pull request status.
 
 ## License
 

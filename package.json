@@ -1,6 +1,6 @@
 {
   "name": "hivemind-studio",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
   "license": "MIT",
   "description": "RebuttalStudio — Multi-Agent Desktop Studio with Shared Context, Parallel Execution, Skills, MCP, CLI & Embedded Gemini Web",

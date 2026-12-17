@@ -118,9 +118,12 @@ export async function startHiveServer(options: StartServerOptions = {}) {
   // --- Projects ---
   app.get("/api/projects", async () => ({ projects: orchestrator.listProjects() }));
 
-  app.post<{ Body: { path: string; name?: string } }>("/api/projects", async (req) => {
-    const project = orchestrator.openProject(req.body.path, req.body.name);
-    return { project };
+  app.post<{ Body: { path: string; name?: string } }>("/api/projects", async (req, reply) => {
+    try {
+      return { project: orchestrator.openProject(req.body.path, req.body.name) };
+    } catch (err) {
+      return reply.code(400).send({ error: err instanceof Error ? err.message : String(err) });
+    }
   });
 
   app.delete<{ Params: { id: string } }>("/api/projects/:id", async (req) => {

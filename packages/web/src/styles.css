@@ -87,10 +87,14 @@ html, body, #root {
 
 
 
+/* Right-aligned by the margin: with flex-end, overflowing items could not be scrolled to */
+.usage-strip > :first-child {
+  margin-left: auto;
+}
+
 .usage-strip {
   display: flex;
   align-items: center;
-  justify-content: flex-end;
   gap: 16px;
   flex: 1;
   min-width: 0;

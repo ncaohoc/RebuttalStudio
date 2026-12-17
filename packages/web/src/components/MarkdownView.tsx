@@ -33,7 +33,7 @@ export const MarkdownView: React.FC<Props> = ({ content, findFile, onOpenFile })
     pushText(content.slice(lastIndex));
   }
 
-  const renderInline = (text: string) => {
+  const renderInline = (text: string): React.ReactNode[] => {
     const parts = text.split(/(`[^`]+`|\*\*[^*]+\*\*|!?\[[^\]\n]*\]\([^)\n]+\))/g);
     return parts.map((p, idx) => {
       if (p.startsWith("`") && p.endsWith("`") && p.length > 2) {
@@ -54,7 +54,7 @@ export const MarkdownView: React.FC<Props> = ({ content, findFile, onOpenFile })
         );
       }
       if (p.startsWith("**") && p.endsWith("**") && p.length > 4) {
-        return <strong key={idx}>{p.slice(2, -2)}</strong>;
+        return <strong key={idx}>{renderInline(p.slice(2, -2))}</strong>;
       }
       const link = p.match(/^!?\[([^\]\n]*)\]\(<?([^)>\n]+)>?\)$/);
       if (link) {

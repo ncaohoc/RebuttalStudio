@@ -49,7 +49,14 @@ async function jsonFetch<T>(url: string, init?: RequestInit): Promise<T> {
     headers: { ...(init?.body ? { "content-type": "application/json" } : {}), ...init?.headers },
   });
   if (!res.ok) {
-    throw new Error(`HTTP ${res.status}: ${await res.text()}`);
+    const body = await res.text();
+    let reason = body;
+    try {
+      reason = (JSON.parse(body) as { error?: string }).error || body;
+    } catch {
+      // not JSON: show it as it is
+    }
+    throw new Error(`HTTP ${res.status}: ${reason}`);
   }
   return res.json() as Promise<T>;
 }

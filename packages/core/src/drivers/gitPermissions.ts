@@ -28,7 +28,7 @@ export function effectiveGitPermission(
   readOnly: boolean
 ): GitPermission {
   if (agent.cliPreset === "claude") return level;
-  // Antigravity's read-only mode only plans: it does not run commands, whatever the rules say
+  // In a read-only run Antigravity may look at Git state (see agyArgs) but not change it
   if (agent.cliPreset === "agy" && !readOnly && !agent.cliArgs?.some((a) => /^--settings(=|$)/.test(a))) return level;
   return "view";
 }
@@ -68,6 +68,28 @@ export function gitCommandPatterns(level: GitPermission): { allow: string[]; den
   };
 }
 
+const LIST_COMMANDS = ["Get-ChildItem", "ls", "dir"];
+// A quoted Windows path, whose backslashes never escape the closing quote (agy has no regex lookahead)
+const QUOTED_PATH = `"[^"$\`\\\\${SMART_QUOTES}]*(\\\\[^"$\`\\\\${SMART_QUOTES}]+)*"`;
+
+/**
+ * Commands that only look, for every Antigravity run. Headless runs end without an answer on the first
+ * refused command, and agy likes to start by listing the folder.
+ */
+export function lookCommandPatterns(): { allow: string[]; deny: string[] } {
+  return {
+    allow: [
+      ...LIST_COMMANDS.map((c) => `^${c}( +(${QUOTED_PATH}|${PLAIN_ARG}))*$`),
+      ...VIEW.map((c) => `^${escapeRegex(c)}( +(${PLAIN_ARG}))*$`),
+    ],
+    deny: [
+      ...gitCommandPatterns("sync").deny,
+      // A network path would send the user's Windows sign-in to that server
+      `^(${LIST_COMMANDS.join("|")}) [\\s\\S]*[\\\\/]{2}[\\s\\S]*$`,
+    ],
+  };
+}
+
 function allowedCommands(level: GitPermission): string[] {
   return [...VIEW, ...VIEW_PRS, ...SYNC, ...(level === "full" ? FULL : [])];
 }
@@ -83,7 +105,10 @@ function savedAgyRules(): Record<string, string[]> {
 }
 
 function agyArgs(level: GitPermission): string[] {
-  const { allow, deny } = gitCommandPatterns(level);
+  const git = gitCommandPatterns(level);
+  const look = lookCommandPatterns();
+  const allow = [...new Set([...look.allow, ...git.allow])];
+  const deny = [...new Set([...look.deny, ...git.deny])];
   const saved = savedAgyRules();
   // Without a sandbox (always so on Windows) agy checks commands as "unsandboxed"
   const rules = (patterns: string[]) =>
@@ -96,11 +121,15 @@ function agyArgs(level: GitPermission): string[] {
   return ["--settings", JSON.stringify({ permissions })];
 }
 
-/** CLI flags that let this run use Git without asking; none for "view". */
+/** CLI flags that let this run use Git without asking; for "view" only agy needs any, to look around. */
 export function gitPermissionArgs(agent: AgentConfig, level: GitPermission, readOnly: boolean): string[] {
   const effective = effectiveGitPermission(agent, level, readOnly);
+  if (agent.cliPreset === "agy") {
+    // The user's own --settings would be replaced
+    return agent.cliArgs?.some((a) => /^--settings(=|$)/.test(a)) ? [] : agyArgs(effective);
+  }
   if (effective === "view") return [];
-  return agent.cliPreset === "claude" ? claudeArgs(allowedCommands(effective)) : agyArgs(effective);
+  return claudeArgs(allowedCommands(effective));
 }
 
 /** Tells the agent what it may do with Git, so it neither guesses nor suggests a setting that does not help. */

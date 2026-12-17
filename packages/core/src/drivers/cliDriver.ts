@@ -1,6 +1,7 @@
 import { execFile, type ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
+import { stripVTControlCharacters } from "node:util";
 import spawn from "cross-spawn";
 import type { AgentConfig, QuotaWindow, UsageSample } from "@hivemind/shared";
 import { describeToolUse } from "./activity.js";
@@ -63,6 +64,20 @@ function permissionAndUserArgs(ctx: CliRunContext): string[] {
     return !dropping;
   });
   return [...flags.readOnly, ...gitFlags, ...safe];
+}
+
+/**
+ * Nobody can approve a command or MCP call in a headless agy run: a refused one ends it without an answer.
+ * Plan mode also tends to write a plan file instead of replying.
+ */
+function agyNote(readOnly: boolean): string {
+  const look = "`Get-ChildItem`, `git status`, `git log`, `git diff` and `git show`";
+  return [
+    "[HEADLESS RUN]: A refused shell command or MCP tool call ends your run without an answer.",
+    "Use your file tools to view, search and edit files.",
+    `The only shell commands allowed are ${look}${readOnly ? "" : ", plus those allowed above"}: run each on its own, without pipes, variables or chaining. Do not call MCP tools or read inside .git.`,
+    ...(readOnly ? ["Write your whole answer in your reply, not in a plan or another file."] : []),
+  ].join(" ");
 }
 
 function buildCliInvocation(ctx: CliRunContext): { command: string; args: string[] } {
@@ -141,7 +156,8 @@ export async function runCliAgent(ctx: CliRunContext): Promise<DriverResult> {
     const child = spawn(command, args, {
       cwd: safeCwd,
       stdio: "pipe",
-      env: { ...process.env },
+      // Gemini CLI refuses to run headless in a folder it has not been told to trust; the user opened this one
+      env: { ...process.env, ...(preset === "gemini" ? { GEMINI_CLI_TRUST_WORKSPACE: "true" } : {}) },
     }) as ChildProcessWithoutNullStreams;
 
     // Prevent EPIPE crash if CLI exits before stdin finishes writing
@@ -364,7 +380,7 @@ export async function runCliAgent(ctx: CliRunContext): Promise<DriverResult> {
         }
       } else {
         collectedText += str;
-        ctx.callbacks.onChunk(str, "text");
+        ctx.callbacks.onChunk(stripVTControlCharacters(str), "text");
       }
     });
 
@@ -401,7 +417,18 @@ export async function runCliAgent(ctx: CliRunContext): Promise<DriverResult> {
         return;
       }
       if (code !== 0 && !collectedText.trim()) {
-        reject(new Error(`CLI "${command}" exited with code ${code}: ${stderrBuf.trim()}`));
+        reject(new Error(`CLI "${command}" exited with code ${code}: ${stripVTControlCharacters(stderrBuf).trim()}`));
+        return;
+      }
+      if (preset === "agy" && !collectedText.trim()) {
+        const refused = /permission|auto-denied/i.test(stderrBuf);
+        reject(
+          new Error(
+            refused
+              ? "Antigravity stopped without an answer because it tried to run a command it has no permission for. Ask again, or allow the command in Antigravity's settings."
+              : "Antigravity finished without an answer. Ask again."
+          )
+        );
         return;
       }
       if (!usage) {
@@ -411,13 +438,15 @@ export async function runCliAgent(ctx: CliRunContext): Promise<DriverResult> {
         };
       }
       resolve({
-        text: collectedText.trim() || "(CLI completed with no text output)",
+        text: stripVTControlCharacters(collectedText).trim() || "(CLI completed with no text output)",
         usage,
         cliSessionId,
         quotaWindows: quotaWindows.length > 0 ? quotaWindows : undefined,
       });
     });
 
-    child.stdin.end(ctx.delta.promptText);
+    child.stdin.end(
+      preset === "agy" ? `${ctx.delta.promptText}\n\n${agyNote(Boolean(ctx.readOnly))}` : ctx.delta.promptText
+    );
   });
 }

@@ -138,3 +138,19 @@ test("Git status and permission are served, and unknown values are refused", asy
   assert.equal((await api.syncGit(session.id, "pull")).ok, false);
   assert.ok((await api.listPullRequests(session.id)).error);
 });
+
+test("a folder that does not exist is not added as a project", async () => {
+  const open = (p) =>
+    fetch(`http://${local}/api/projects`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ path: p }),
+    });
+  const count = server.orchestrator.listProjects().length;
+  for (const p of [path.join(dir, "missing"), path.join(dir, "ws", "src", "a.txt")]) {
+    const res = await open(p);
+    assert.equal(res.status, 400);
+    assert.match((await res.json()).error, /Folder not found/);
+  }
+  assert.equal(server.orchestrator.listProjects().length, count);
+});

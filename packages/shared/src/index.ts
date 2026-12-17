@@ -369,6 +369,7 @@ export type ServerWsMessage =
       type: "agent_stream_done";
       sessionId: string;
       agentId: string;
+      agentName: string;
       runId: string;
       event?: CanonicalEvent;
       error?: string;

@@ -7,6 +7,7 @@ import {
   createWorktree,
   getGitStatus,
   gitCommandPatterns,
+  lookCommandPatterns,
   listChangedSince,
   listPullRequests,
   parsePullRequests,
@@ -116,11 +117,16 @@ test("each Git permission level allows only its own commands", async (t) => {
   assert.match(await args("full", false), /Bash\(git push:\*\).*gh pr create/);
 });
 
-test("Antigravity gets session rules in editing runs only; other CLIs get none", async (t) => {
+test("Antigravity may always look around, but gets Git rules in editing runs only; other CLIs get none", async (t) => {
   const full = { gitPermission: "full" };
   const editing = await cliArgs(t, { cliPreset: "agy" }, full);
   assert.match(JSON.parse(editing[editing.indexOf("--settings") + 1]).permissions.allow.join(), /git push/);
-  assert.equal((await cliArgs(t, { cliPreset: "agy" }, { ...full, readOnly: true })).includes("--settings"), false);
+  const reading = await cliArgs(t, { cliPreset: "agy" }, { ...full, readOnly: true });
+  const rules = JSON.parse(reading[reading.indexOf("--settings") + 1]).permissions.allow.join();
+  assert.match(rules, /Get-ChildItem/);
+  assert.doesNotMatch(rules, /git (push|pull|commit|add|fetch)|gh pr/);
+  const own = ["--settings", "mine.json"];
+  assert.equal((await cliArgs(t, { cliPreset: "agy", cliArgs: own }, full)).filter((a) => a === "--settings").length, 1);
   assert.deepEqual(await cliArgs(t, { cliPreset: "codex" }, full), await cliArgs(t, { cliPreset: "codex" }, {}));
 });
 
@@ -153,6 +159,26 @@ test("command patterns refuse forcing, deleting and chaining other commands", ()
     "gh pr merge 1",
   ]) assert.equal(runs(cmd), false, cmd);
   assert.equal(gitCommandPatterns("sync").allow.some((p) => new RegExp(p).test("git push")), false);
+});
+
+test("commands that only look cannot write, chain or reach another computer", () => {
+  const { allow, deny } = lookCommandPatterns();
+  const runs = (cmd) => allow.some((p) => new RegExp(p).test(cmd)) && !deny.some((p) => new RegExp(p).test(cmd));
+  for (const cmd of ["Get-ChildItem -Force", 'Get-ChildItem -Path "C:\\a b" -Recurse', "ls", "git log -1", "git diff HEAD"]) {
+    assert.equal(runs(cmd), true, cmd);
+  }
+  for (const cmd of [
+    "Get-ChildItem | Remove-Item",
+    "Get-ChildItem > out.txt",
+    "ls; rm x",
+    "Get-ChildItem $(rm x)",
+    "ls \\\\evil\\share",
+    'dir "//evil/share"',
+    "git diff --output=x",
+    "git log --ext-diff",
+    "git commit -m x",
+    "Remove-Item x",
+  ]) assert.equal(runs(cmd), false, cmd);
 });
 
 test("the chat log and agent worktrees stay out of Git; skills can still be committed", async (t) => {

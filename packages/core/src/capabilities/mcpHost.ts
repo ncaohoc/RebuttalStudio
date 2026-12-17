@@ -76,7 +76,7 @@ class StdioMcpClient {
       await this.request("initialize", {
         protocolVersion: "2024-11-05",
         capabilities: {},
-        clientInfo: { name: "RebuttalStudio", version: "0.3.0" },
+        clientInfo: { name: "RebuttalStudio", version: "0.4.0" },
       });
 
       this.notify("notifications/initialized", {});

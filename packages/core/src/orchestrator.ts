@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import { EventEmitter } from "node:events";
+import fs from "node:fs";
 import path from "node:path";
 import type {
   AgentAvailability,
@@ -273,6 +274,9 @@ export class HiveOrchestrator extends EventEmitter {
   openProject(workspacePath: string, name?: string): ProjectInfo {
     // Fix P0 #7: Do NOT auto-spawn untrusted workspace .rebuttal/mcp.json on open.
     // Users explicitly click "Sync" in the MCP tab when they trust the workspace.
+    if (name !== "__chat_chit__" && !fs.statSync(path.resolve(workspacePath), { throwIfNoEntry: false })?.isDirectory()) {
+      throw new Error(`Folder not found: ${workspacePath}`);
+    }
     return this.store.createOrGetProject(workspacePath, name);
   }
 
@@ -1284,6 +1288,7 @@ export class HiveOrchestrator extends EventEmitter {
         type: "agent_stream_done",
         sessionId: session.id,
         agentId: agent.id,
+        agentName: agent.name,
         runId,
         event: agentEvent,
       });
@@ -1487,6 +1492,7 @@ export class HiveOrchestrator extends EventEmitter {
         type: "agent_stream_done",
         sessionId: session.id,
         agentId: agent.id,
+        agentName: agent.name,
         runId,
         error: msg,
       });

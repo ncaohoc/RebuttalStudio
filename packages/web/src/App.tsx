@@ -83,6 +83,7 @@ const GIT_LEVELS: Array<{ level: GitPermission; label: string; hint: string }> =
   { level: "sync", label: "Pull & commit", hint: "Agents may fetch, pull, create or switch branches, and commit" },
   { level: "full", label: "Full", hint: "Also push and open pull requests on GitHub" },
 ];
+const NARROW_WINDOW = "(max-width: 1180px)"; // the Inspector covers the chat below this width, see styles.css
 const CHAT_CHIT_PROJECT_NAME = "__chat_chit__";
 
 export const App: React.FC = () => {
@@ -133,7 +134,13 @@ export const App: React.FC = () => {
   }, [debateOn, debateRounds]);
   const [transport, setTransport] = useState<DispatchTransport>("auto");
   const [rightTab, setRightTab] = useState<RightTab>("usage");
-  const [showRightPanel, setShowRightPanel] = useState(true);
+  const [showRightPanel, setShowRightPanel] = useState(() => !window.matchMedia(NARROW_WINDOW).matches);
+  useEffect(() => {
+    const narrow = window.matchMedia(NARROW_WINDOW);
+    const close = () => narrow.matches && setShowRightPanel(false);
+    narrow.addEventListener("change", close);
+    return () => narrow.removeEventListener("change", close);
+  }, []);
   const [editingAgent, setEditingAgent] = useState<AgentConfig | "new" | null>(null);
   const [rescanning, setRescanning] = useState(false);
   const [theme, setTheme] = useState<"dark" | "light">(() =>
@@ -385,7 +392,7 @@ export const App: React.FC = () => {
                 copy[msg.runId] = {
                   runId: msg.runId,
                   agentId: msg.agentId,
-                  agentName: copy[msg.runId]?.agentName ?? "Agent",
+                  agentName: msg.agentName,
                   phase: "replying",
                   startedAt: Date.now(),
                   text: copy[msg.runId]?.text ?? "",
@@ -688,7 +695,13 @@ export const App: React.FC = () => {
       picked = window.prompt("Enter project folder path:", activeProject?.path ?? ".");
     }
     if (!picked?.trim()) return;
-    const { project } = await api.openProject(picked.trim());
+    let project: ProjectInfo;
+    try {
+      ({ project } = await api.openProject(picked.trim()));
+    } catch (err) {
+      notify(`Project not opened: ${err instanceof Error ? err.message : String(err)}`);
+      return;
+    }
     const { projects: pList } = await api.listProjects();
     setProjects(pList.filter((p) => p.name !== CHAT_CHIT_PROJECT_NAME));
     const [{ members, custom }, { sessions: existing }] = await Promise.all([

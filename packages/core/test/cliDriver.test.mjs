@@ -17,7 +17,7 @@ test("agy receives prompts longer than the Windows command-line limit", async (t
     'let n = 0; for await (const c of process.stdin) n += c.length; console.log("got " + n);'
   );
   const result = await run({ cliPreset: "agy", cliCommand }, "x".repeat(60_000), dir);
-  assert.equal(result.text, "got 60000");
+  assert.ok(Number(result.text.replace("got ", "")) >= 60_000, result.text);
 });
 
 test("a CLI in a path with spaces resolves and runs with its arguments intact", async (t) => {
@@ -135,4 +135,27 @@ test("Gemini API has no file tools, so it keeps receiving earlier attachments in
     );
   assert.match(compile("gemini"), /ATTACHED-CONTENT/);
   assert.doesNotMatch(compile("anthropic"), /ATTACHED-CONTENT/);
+});
+
+test("agy is told which commands it may run, and a refused one is reported instead of an empty reply", async (t) => {
+  const dir = makeTempDir(t);
+  const echo = makeFakeCli(dir, "echostdin", 'let s = ""; for await (const c of process.stdin) s += c; console.log(s);');
+  const readOnly = await run({ cliPreset: "agy", cliCommand: echo }, "hi", dir, { readOnly: true });
+  assert.match(readOnly.text, /^hi\s[\s\S]*not in a plan or another file/);
+  const editing = await run({ cliPreset: "agy", cliCommand: echo }, "hi", dir);
+  assert.match(editing.text, /plus those allowed above/);
+
+  const done = 'console.log(JSON.stringify({ result: { status: "SUCCESS", response: "" } }));';
+  const denied = makeFakeCli(dir, "denied", `console.error('a tool required the "command" permission, so it was auto-denied'); ${done}`);
+  await assert.rejects(run({ cliPreset: "agy", cliCommand: denied }, "hi", dir), /no permission for/);
+  const silent = makeFakeCli(dir, "silent", done);
+  await assert.rejects(run({ cliPreset: "agy", cliCommand: silent }, "hi", dir), /without an answer/);
+});
+
+test("Gemini CLI trusts the opened folder, and its errors carry no colour codes", async (t) => {
+  const dir = makeTempDir(t);
+  const ok = makeFakeCli(dir, "trust", "console.log(process.env.GEMINI_CLI_TRUST_WORKSPACE);");
+  assert.equal((await run({ cliPreset: "gemini", cliCommand: ok }, "hi", dir)).text, "true");
+  const bad = makeFakeCli(dir, "red", 'console.error("\\x1b[31mno key\\x1b[0m"); process.exit(55);');
+  await assert.rejects(run({ cliPreset: "gemini", cliCommand: bad }, "hi", dir), /code 55: no key$/);
 });
