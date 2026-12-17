@@ -7,7 +7,7 @@
 
 **RebuttalStudio** is a local-first **Multi-Agent Studio** built on a **Blackboard Architecture (Single Source of Truth)** so multiple AI agents from different providers (**Claude Code, Codex CLI, Gemini CLI, Qwen Code CLI, Antigravity CLI, OpenAI, Anthropic, Ollama...**) share a unified conversation & workspace context **without routing chat history through MCP**.
 
-![A room with three members: Gemini and Opus answer in their own Git worktrees, and Opus asks the user to choose an option (sample project, staged replies)](docs/group-chat.png)
+![A room with three members: Gemini and Opus answer in their own Git worktrees, and Opus asks the user to choose an option (sample project, staged replies and quotas)](docs/group-chat.png)
 
 ## Key features
 
@@ -21,6 +21,9 @@
 - **A lead that splits the work.** A message that names nobody goes to the lead, which gives each member the part that fits its role. Members get only their own part instead of the whole chat, so they do not spend tokens on the same work. Use `@opus-1` to ask one member, or `@all` for everyone.
 - **Usage and quotas.** Tokens, cost, and how much is left of the 5-hour and weekly limits of Claude Code and Antigravity.
 - **Context limit.** When a conversation reaches about 100k tokens, an agent in the room (the lead, if there is one) summarizes it, and all agents continue from the summary. Your messages stay in the chat. Change the limit with the slider under **More**, turn it off, or summarize right away. The slider goes up to 80% of what the agent in the room with the smallest context can read: about 256k tokens for Antigravity, and what Claude Code reports for its model. The size is an estimate of the chat itself, without the files and instructions each agent loads on its own.
+
+  ![A summarized conversation, with the context limit slider open under More (sample project, staged replies and quotas)](docs/context-limit.png)
+
 - **Agents can ask you.** When an agent needs your decision, its reply ends with a form: pick an option or type your own answer. The answer goes back to that agent, which then continues. Agents do not ask during debates or delegated tasks.
 - **Gemini Web panel.** `gemini.google.com` inside the app with your own login. Send context to it and import replies as shared or private.
 - **Skills and MCP.** Finds `SKILL.md` files in `.rebuttal/skills`, `~/.rebuttal/skills`, `~/.claude/skills` and `~/.gemini/config/skills`, and offers shared MCP tools to API agents.
