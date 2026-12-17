@@ -7,7 +7,7 @@
 
 **RebuttalStudio** is a local-first **Multi-Agent Studio** built on a **Blackboard Architecture (Single Source of Truth)** so multiple AI agents from different providers (**Claude Code, Codex CLI, Gemini CLI, Qwen Code CLI, Antigravity CLI, OpenAI, Anthropic, Ollama...**) share a unified conversation & workspace context **without routing chat history through MCP**.
 
-![Claude Code and Antigravity answering in one conversation, each in its own Git worktree](docs/group-chat.png)
+![A room with three members: Gemini and Opus answer in their own Git worktrees, and Opus asks the user to choose an option (sample project, staged replies)](docs/group-chat.png)
 
 ## Key features
 
